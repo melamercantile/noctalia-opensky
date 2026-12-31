@@ -38,7 +38,8 @@ Enable the plugin, and add the widget **Opensky** to your bar in the settings of
 - If the AI wants to click or type, the second panel shows every step, and a picture with a cross for each click.
   **Allow** sends the steps. **Refuse**, **Stop**, or no answer within 24 seconds sends nothing.
 - The answer opens in the second panel and closes by itself. A left click on the icon shows it again.
-- **Right click** on the icon stops a request.
+- **To stop a request**, move the mouse while the AI thinks, or do a **right click** on the icon. So leave the mouse
+  where it is while Opensky works.
 
 Opensky understands [commands](https://github.com/saadkamal/opensky/blob/main/docs/commands.md) such as `scroll down` or
 `open files` without an AI. For all other requests, choose an AI in the settings of the plugin.

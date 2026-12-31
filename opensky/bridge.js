@@ -12,6 +12,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { PassThrough } = require("node:stream");
+const { corrected } = require("./corrections.js");
 const { createDesktop } = require("./hyprland.js");
 const { pictureOf } = require("./picture.js");
 
@@ -45,10 +46,12 @@ function createBridge({
   const { main } = opensky("headless", "cli");
   const { describe } = opensky("headless", "approve");
   const { createScreen, run } = opensky("headless", "capture");
+  const { createRunner } = opensky("headless", "runner");
   const { LocalCommands } = opensky("commands");
 
   const desktop = createDesktop({ hyprctl, panelMs });
-  const see = desktop.oneDisplay(exec ?? run);
+  exec ??= run;
+  const see = desktop.oneDisplay(exec);
   const requests = new PassThrough();
   const signals = new EventEmitter();
   const key = randomBytes(24).toString("base64url");
@@ -119,15 +122,15 @@ function createBridge({
     const id = randomBytes(8).toString("hex");
     const window = await desktop.activeWindow();
     const place = await desktop.cursor();
-    const { x, y, width, height } = await screen.bounds();
+    const display = await screen.bounds();
     try {
       for (const [index, step] of steps.entries()) {
         if (step.x == null || !step.action.includes("click")) continue;
         const target = {
-          x: Math.round(x + (step.x * width) / 1000),
-          y: Math.round(y + (step.y * height) / 1000),
+          x: Math.round(display.x + (step.x * display.width) / 1000),
+          y: Math.round(display.y + (step.y * display.height) / 1000),
         };
-        const image = await pictureOf(target, see, signal);
+        const image = await pictureOf(target, display, see, signal);
         const file = path.join(folder, `noctalia-opensky-${id}-${index}.png`);
         shown[index].picture = file;
         fs.writeFileSync(file, image, { mode: 0o600 });
@@ -179,6 +182,7 @@ function createBridge({
         // This program has no terminal, because the person answers in the panel.
         remote: async () => true,
         createScreen: () => (screen = createScreen({ exec: see })),
+        createRunner: corrected(createRunner, exec),
         ...deps,
       })
         .catch(fail)

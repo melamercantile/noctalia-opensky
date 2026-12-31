@@ -29,7 +29,7 @@ function middleOf(x, y, width, height) {
 }
 
 function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
-  let display = ""; // the display of the request
+  let display = {}; // the name and the number of the display of the request
 
   const read = async (what) => JSON.parse(await hyprctl("-j", what));
   const cursor = () => read("cursorpos");
@@ -42,22 +42,22 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
     if (reply !== "ok") throw Error("Hyprland: " + reply);
   }
 
-  async function monitor() {
-    const found = (await read("monitors")).find(({ name }) => name === display);
+  function select(monitors) {
+    const found = monitors.find(({ name }) => name === display.name);
     if (!found) throw Error("The display with the panel is gone. Ask again.");
     return found;
   }
+  const monitor = async () => select(await read("monitors"));
 
   // The active window, if it is on that display.
   async function activeWindow() {
-    const { id } = await monitor();
     const { address, at, size, ...window } = await read("activewindow");
-    return window.monitor === id && /^0x[0-9a-f]+$/i.test(address)
+    return window.monitor === display.id && /^0x[0-9a-f]+$/i.test(address)
       ? { address, middle: middleOf(...at, ...size) }
       : null;
   }
 
-  const panelIsOpen = async () => hasPanel((await read("layers"))[display]);
+  const panelIsOpen = async () => hasPanel((await read("layers"))[display.name]);
 
   // A request belongs to the display where the panel is open. If the person already closed
   // the panel, it belongs to the display with the focus.
@@ -67,7 +67,7 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
     const selected =
       monitors.find(({ name }) => hasPanel(layers[name])) ??
       monitors.find(({ focused }) => focused);
-    display = selected?.name ?? "";
+    display = { name: selected?.name, id: selected?.id };
   }
 
   async function panelIsGone(signal) {
@@ -136,9 +136,10 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
         await panelIsGone(rest.find((option) => option instanceof AbortSignal));
       const out = await exec(file, args, ...rest);
       if (file !== "hyprctl" || args[0] !== "-j") return out;
-      if (args[1] === "monitors") return JSON.stringify([await monitor()]);
+      const answer = JSON.parse(out);
+      if (args[1] === "monitors") return JSON.stringify([select(answer)]);
       if (args[1] === "activewindow")
-        return (await panelIsOpen()) || !(await activeWindow()) ? "{}" : out;
+        return answer.monitor === display.id && !(await panelIsOpen()) ? out : "{}";
       return out;
     };
   }

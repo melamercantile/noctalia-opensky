@@ -5,6 +5,7 @@ local common = require("./common.luau")
 
 local open = false
 local sent = false -- the panel must close as soon as Opensky has the request
+local stoppable = false -- the panel opened during a request
 local draft = ""
 local field = 0 -- a new number makes a new text field with the focus
 
@@ -16,9 +17,12 @@ local function submit(text)
 end
 
 local function button()
-  if common.busy() then
+  -- Opensky often stops before the click, because the mouse moves. So the button stays there
+  -- after the end of the request. If not, the click would open the settings.
+  if stoppable or common.busy() then
     return {
       glyph = "player-stop",
+      enabled = common.busy(),
       tooltip = noctalia.tr("stop"),
       onClick = function()
         common.send({ action = "stop" })
@@ -74,7 +78,7 @@ local function render()
 end
 
 function onOpen()
-  open, sent = true, false
+  open, sent, stoppable = true, false, common.busy()
   field += 1
   noctalia.state.set("open", "panel")
   if noctalia.state.get("mode") == "answer" then

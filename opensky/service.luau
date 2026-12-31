@@ -67,7 +67,10 @@ local function receive(event)
     showMessage()
   elseif event.type == "answered" then
     noctalia.state.set("question", nil)
-    setMode("working")
+    -- After Stop, the request already ended before this event.
+    if noctalia.state.get("mode") == "question" then
+      setMode("working")
+    end
   elseif event.type == "done" then
     finish(event.text)
   elseif event.type == "error" then

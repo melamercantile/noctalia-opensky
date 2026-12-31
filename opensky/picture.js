@@ -8,28 +8,39 @@ const HEIGHT = 160;
 const RED = [255, 0, 0];
 const WHITE = [255, 255, 255];
 
-// `run` starts grim. The part of the picture that is not on a display is black.
-async function pictureOf({ x, y }, run, signal) {
-  const area = `${x - WIDTH / 2},${y - HEIGHT / 2} ${WIDTH}x${HEIGHT}`;
+// `run` starts grim. The target is in the middle of the picture, but not near an edge of
+// the display, because the picture never shows a different display.
+async function pictureOf({ x, y }, display, run, signal) {
+  const left = within(x - WIDTH / 2, display.x, display.width - WIDTH);
+  const top = within(y - HEIGHT / 2, display.y, display.height - HEIGHT);
+  const area = `${left},${top} ${WIDTH}x${HEIGHT}`;
   const ppm = await run("grim", ["-g", area, "-t", "ppm", "-"], signal);
-  // With a scaled display, the picture has more pixels than the area.
-  const [header, width, height] = /^P6\s+(\d+)\s+(\d+)\s+255\s/.exec(
+  const [header, ...size] = /^P6\s+(\d+)\s+(\d+)\s+255\s/.exec(
     ppm.toString("latin1", 0, 40),
   );
+  const [width, height] = size.map(Number);
   const pixels = Buffer.from(ppm.subarray(header.length));
-  drawCross(pixels, Number(width), Number(height));
-  return png(pixels, Number(width), Number(height));
+  // With a scaled display, the picture has more pixels than the area.
+  const at = (distance) => Math.round((distance * width) / WIDTH);
+  drawCross(pixels, width, height, at(x - left), at(y - top));
+  return png(pixels, width, height);
 }
 
-// The lines stop before the middle, so that the target stays visible.
-function drawCross(pixels, width, height) {
-  const [x, y] = [width >> 1, height >> 1];
+const within = (value, start, room) =>
+  Math.min(start + room, Math.max(start, value));
+
+// The lines stop before the target, so that it stays visible.
+function drawCross(pixels, width, height, x, y) {
+  function dot(column, row, color) {
+    if (column >= 0 && column < width && row >= 0 && row < height)
+      pixels.set(color, (row * width + column) * 3);
+  }
   for (let along = 8; along < 45; along++)
     for (let across = -2; across <= 2; across++)
       for (const side of [-along, along]) {
         const color = Math.abs(across) === 2 ? WHITE : RED;
-        pixels.set(color, ((y + across) * width + x + side) * 3);
-        pixels.set(color, ((y + side) * width + x + across) * 3);
+        dot(x + side, y + across, color);
+        dot(x + across, y + side, color);
       }
 }
 
