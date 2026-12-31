@@ -156,6 +156,7 @@ async function open(
     exec: desktop.exec,
     stdout: {
       write(line) {
+        if (!line.trim()) return;
         const event = JSON.parse(line);
         events.push(event);
         // The panel opens, and the person moves the pointer to a button.
@@ -492,6 +493,13 @@ test("other programs do not get the API key", async (t) => {
   await next("done");
   assert.deepEqual(models, ["secret-key"]);
   assert.ok(!Object.values(process.env).includes("secret-key"));
+});
+
+test("quit gets a reply, and then the program ends", async (t) => {
+  const { state, send } = await open(t);
+  assert.equal(await send({ action: "quit" }), 204);
+  await sleep(50);
+  assert.equal(state.ended, 0);
 });
 
 test("the program ends when nobody uses it", async (t) => {

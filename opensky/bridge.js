@@ -216,7 +216,7 @@ function createBridge({
       stopRequest?.();
     },
     quit() {
-      end(0);
+      setImmediate(end, 0); // after the reply
     },
   };
 
@@ -254,13 +254,15 @@ function createBridge({
     exit(code);
   }
 
-  server.listen(0, "127.0.0.1", () =>
+  server.listen(0, "127.0.0.1", () => {
+    // An AppImage can write text without a line end before the first event.
+    stdout.write("\n");
     emit({
       type: "ready",
       address: `http://127.0.0.1:${server.address().port}/`,
       key,
-    }),
-  );
+    });
+  });
   return { end };
 }
 
