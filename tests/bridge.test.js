@@ -3,6 +3,8 @@
 //   ELECTRON_RUN_AS_NODE=1 opensky tests/bridge.test.js
 
 const assert = require("node:assert/strict");
+const { execFile } = require("node:child_process");
+const { once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -512,6 +514,22 @@ test("quit gets a reply, and then the program ends", async (t) => {
   assert.equal(await send({ action: "quit" }), 204);
   await sleep(100);
   assert.equal(state.ended, 0);
+});
+
+test("the real program starts, and it ends after quit", async () => {
+  const file = path.join(__dirname, "..", "opensky", "bridge.js");
+  const program = execFile(process.execPath, [file]);
+  const line = await new Promise((resolve) =>
+    program.stdout.on("data", (text) => text.includes("ready") && resolve(text)),
+  );
+  const { address, key } = JSON.parse(line);
+  const { status } = await fetch(address, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key },
+    body: '{"action":"quit"}',
+  });
+  assert.equal(status, 204);
+  assert.deepEqual(await once(program, "close"), [0, null]);
 });
 
 test("the program ends when nobody uses it", async (t) => {

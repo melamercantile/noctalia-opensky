@@ -1,0 +1,49 @@
+{
+  "ask": "Chiedi a Opensky…",
+  "asks": "Opensky chiede il tuo permesso",
+  "allow": "Consenti",
+  "refuse": "Rifiuta",
+  "answer": "Risposta",
+  "problem": "Problema",
+  "stop": "Ferma",
+  "close": "Chiudi",
+  "open_settings": "Impostazioni",
+  "no_ai": "Nessuna IA impostata: funzionano solo comandi come “scroll down”. Scegli una IA nelle impostazioni.",
+  "continues": "Opensky continua quando questo pannello si chiude.",
+  "no_answer": "Senza una risposta entro {seconds} secondi, Opensky non fa nulla.",
+  "mark": "{text}: {x}% da sinistra, {y}% dall’alto",
+  "error": {
+    "start": "Opensky non si è avviato. Controlla “Programma” nelle impostazioni di questo plugin.",
+    "ended": "Opensky si è fermato senza una risposta."
+  },
+  "settings": {
+    "program": {
+      "label": "Programma",
+      "description": "Il comando o il file che avvia Opensky."
+    },
+    "provider": {
+      "label": "IA",
+      "description": "Il servizio che riceve la richiesta e un’immagine dello schermo.",
+      "options": {
+        "none": "Nessuna",
+        "openrouter": "OpenRouter",
+        "ollama": "Ollama",
+        "chatgpt": "ChatGPT",
+        "vercel": "Vercel AI Gateway",
+        "custom": "Altro"
+      }
+    },
+    "model": {
+      "label": "Modello",
+      "description": "Lascia vuoto per il modello predefinito del servizio."
+    },
+    "api_key": {
+      "label": "Chiave API",
+      "description": "Per OpenRouter, Vercel AI Gateway o un altro servizio."
+    },
+    "address": {
+      "label": "Indirizzo",
+      "description": "L’indirizzo di un altro servizio, per esempio http://127.0.0.1:1234/v1"
+    }
+  }
+}

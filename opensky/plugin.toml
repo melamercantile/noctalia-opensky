@@ -1,0 +1,88 @@
+id = "melamercantile/opensky"
+name = "Opensky"
+version = "0.1.0"
+plugin_api = 47
+author = "melamercantile"
+license = "MIT"
+icon = "send"
+description = "Ask the desktop agent Opensky from the bar. A panel asks you before the AI clicks or types."
+tags = ["ai", "hyprland"]
+dependencies = ["opensky", "hyprctl", "grim", "wlrctl", "wtype"]
+
+[[setting]]
+key = "program"
+type = "file"
+label_key = "settings.program.label"
+description_key = "settings.program.description"
+default = "opensky"
+
+[[setting]]
+key = "provider"
+type = "select"
+label_key = "settings.provider.label"
+description_key = "settings.provider.description"
+default = "none"
+options = [
+  { value = "none", label_key = "settings.provider.options.none" },
+  { value = "openrouter", label_key = "settings.provider.options.openrouter" },
+  { value = "ollama", label_key = "settings.provider.options.ollama" },
+  { value = "chatgpt", label_key = "settings.provider.options.chatgpt" },
+  { value = "vercel", label_key = "settings.provider.options.vercel" },
+  { value = "custom", label_key = "settings.provider.options.custom" },
+]
+
+[[setting]]
+key = "model"
+type = "string"
+label_key = "settings.model.label"
+description_key = "settings.model.description"
+default = ""
+
+[[setting]]
+key = "api_key"
+type = "string"
+label_key = "settings.api_key.label"
+description_key = "settings.api_key.description"
+default = ""
+secret = true
+
+[[setting]]
+key = "address"
+type = "string"
+label_key = "settings.address.label"
+description_key = "settings.address.description"
+default = ""
+visible_when = { key = "provider", values = ["custom"] }
+
+[[widget]]
+id = "bar"
+entry = "bar.luau"
+
+[[service]]
+id = "link"
+entry = "service.luau"
+
+# For requests. The text field needs the keyboard as soon as the panel opens. A click outside does not
+# close it, because then the rest of the text would go to a window.
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 440
+height = "content"
+max_height = 620
+placement = "attached"
+position = "auto"
+keyboard_focus = "exclusive"
+dismiss_on_outside_click = false
+
+# For questions and answers. It opens by itself, so it must never take the keyboard.
+[[panel]]
+id = "message"
+entry = "message.luau"
+width = 440
+height = "content"
+max_height = 620
+placement = "attached"
+position = "auto"
+keyboard_focus = "none"
+dismiss_on_outside_click = false

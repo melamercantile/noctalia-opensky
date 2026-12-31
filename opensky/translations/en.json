@@ -1,0 +1,49 @@
+{
+  "ask": "Ask Opensky…",
+  "asks": "Opensky asks for your approval",
+  "allow": "Allow",
+  "refuse": "Refuse",
+  "answer": "Answer",
+  "problem": "Problem",
+  "stop": "Stop",
+  "close": "Close",
+  "open_settings": "Settings",
+  "no_ai": "No AI is set, so only commands such as “scroll down” work. Choose an AI in the settings.",
+  "continues": "Opensky continues when this panel closes.",
+  "no_answer": "Without an answer in {seconds} seconds, Opensky does nothing.",
+  "mark": "{text}: {x}% across, {y}% down",
+  "error": {
+    "start": "Opensky did not start. Look at “Program” in the settings of this plugin.",
+    "ended": "Opensky stopped without an answer."
+  },
+  "settings": {
+    "program": {
+      "label": "Program",
+      "description": "The command or the file that starts Opensky."
+    },
+    "provider": {
+      "label": "AI",
+      "description": "The service that gets the request and a picture of the display.",
+      "options": {
+        "none": "None",
+        "openrouter": "OpenRouter",
+        "ollama": "Ollama",
+        "chatgpt": "ChatGPT",
+        "vercel": "Vercel AI Gateway",
+        "custom": "Other"
+      }
+    },
+    "model": {
+      "label": "Model",
+      "description": "Leave it empty for the default model of the service."
+    },
+    "api_key": {
+      "label": "API key",
+      "description": "For OpenRouter, Vercel AI Gateway or a different service."
+    },
+    "address": {
+      "label": "Address",
+      "description": "The address of a different service, for example http://127.0.0.1:1234/v1"
+    }
+  }
+}

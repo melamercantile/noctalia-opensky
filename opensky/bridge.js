@@ -120,7 +120,6 @@ function createBridge({
     const window = await desktop.activeWindow();
     const place = await desktop.cursor();
     const { x, y, width, height } = await screen.bounds();
-    let problem;
     try {
       for (const [index, step] of steps.entries()) {
         if (step.x == null || !step.action.includes("click")) continue;
@@ -133,27 +132,27 @@ function createBridge({
         shown[index].picture = file;
         fs.writeFileSync(file, image, { mode: 0o600 });
       }
-      problem = await answerTo({ id, steps: shown }, signal);
+      const problem = await answerTo({ id, steps: shown }, signal);
+
+      // After Allow, the desktop must be as it was before the question. If the window is
+      // active before the panel closes, it stays active. In all other cases, the person
+      // possibly uses a different window now, and that one keeps the keyboard.
+      let [keep, point] = [window, place];
+      try {
+        if (problem)
+          [keep, point] = [await desktop.activeWindow(), await desktop.cursor()];
+        else if (window) await desktop.focus(window, place);
+      } finally {
+        emit({ type: "answered", id });
+      }
+      await desktop.panelIsGone();
+      if (keep && (await desktop.activeWindow())?.address !== keep.address)
+        await desktop.focus(keep, point);
+      if (problem) throw Error(problem);
     } finally {
       for (const { picture } of shown)
         if (picture) fs.rmSync(picture, { force: true });
     }
-
-    // After Allow, the desktop must be as it was before the question. If the window is
-    // active before the panel closes, it stays active. In all other cases, the person
-    // possibly uses a different window now, and that one keeps the keyboard.
-    let [keep, point] = [window, place];
-    try {
-      if (problem)
-        [keep, point] = [await desktop.activeWindow(), await desktop.cursor()];
-      else if (window) await desktop.focus(window, place);
-    } finally {
-      emit({ type: "answered", id });
-    }
-    await desktop.panelIsGone();
-    if (keep && (await desktop.activeWindow())?.address !== keep.address)
-      await desktop.focus(keep, point);
-    if (problem) throw Error(problem);
   }
 
   const actions = {
