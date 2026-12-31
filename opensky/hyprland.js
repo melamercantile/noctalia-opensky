@@ -34,7 +34,13 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
   const read = async (what) => JSON.parse(await hyprctl("-j", what));
   const cursor = () => read("cursorpos");
   const movePointer = ({ x, y }) =>
-    hyprctl("dispatch", `hl.dsp.cursor.move({ x = ${x}, y = ${y} })`);
+    dispatch(`hl.dsp.cursor.move({ x = ${x}, y = ${y} })`);
+
+  // Hyprland reports a problem only as a text, for example without a Lua configuration.
+  async function dispatch(command) {
+    const reply = (await hyprctl("dispatch", command)).trim();
+    if (reply !== "ok") throw Error("Hyprland: " + reply);
+  }
 
   async function monitor() {
     const found = (await read("monitors")).find(({ name }) => name === display);
@@ -96,10 +102,7 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
   // pointer always gets a new position, because Hyprland sends a scroll to the last one.
   async function focus(window, place = window.middle) {
     for (const point of [place, window.middle]) {
-      await hyprctl(
-        "dispatch",
-        `hl.dsp.focus({ window = "address:${window.address}" })`,
-      );
+      await dispatch(`hl.dsp.focus({ window = "address:${window.address}" })`);
       await movePointer(point);
       if ((await activeWindow())?.address === window.address) return;
     }

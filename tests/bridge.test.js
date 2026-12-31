@@ -57,6 +57,7 @@ function simulatedHyprland() {
     panel: true,
     panelName: "noctalia-attached-panel",
     works: true, // Hyprland does what the bridge asks
+    reply: "ok",
     picture: "same",
     captures: [], // the arguments of each screenshot
     window,
@@ -84,7 +85,7 @@ function simulatedHyprland() {
         move(at[0] + size[0] / 2, at[1] + size[1] / 2);
         desktop.active = address;
       } else if (point && desktop.works) move(Number(point[1]), Number(point[2]));
-      return "ok";
+      return desktop.reply + "\n";
     }
     const panel = [{ namespace: desktop.panelName }];
     const answers = {
@@ -399,6 +400,14 @@ test("a scroll from the bar goes to the active window", async (t) => {
   assert.deepEqual(sent, ["scroll"]);
   assert.deepEqual(places, [{ x: 3180, y: 560, window: "0xb" }]);
   assert.ok(!events.some((event) => event.type === "question"));
+});
+
+test("Hyprland without a Lua configuration gives a clear problem", async (t) => {
+  const { desktop, sent, next, ask } = await open(t, noAI);
+  desktop.reply = "current config provider doesn't support dispatch";
+  await ask("scroll down");
+  assert.match((await next("error")).message, /Hyprland: .*support dispatch/);
+  assert.deepEqual(sent, []);
 });
 
 test("a scroll does not go to a different display", async (t) => {
