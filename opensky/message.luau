@@ -112,6 +112,8 @@ function onClose()
   if noctalia.state.get("open") == "message" then
     noctalia.state.set("open", nil)
   end
+  -- Noctalia shows the last content first when the panel opens again.
+  panel.render(ui.column({}, {}))
 end
 
 noctalia.state.watch("question", changed)
