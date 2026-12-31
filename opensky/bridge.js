@@ -113,33 +113,30 @@ function createBridge({
   // opensky-cli asks before each click and before it types. Its own prompt needs a
   // terminal. Here a person answers in the panel, and sees a picture of each click.
   async function approve(steps, signal) {
-    const texts = steps.map(describe);
-    if (texts.join("").length > TEXT_LIMIT)
+    const shown = steps.map((step) => ({ text: describe(step) }));
+    if (JSON.stringify(shown).length > TEXT_LIMIT)
       throw Error("The text is too long for the panel. Nothing was sent.");
     const id = randomBytes(8).toString("hex");
     const window = await desktop.activeWindow();
     const place = await desktop.cursor();
     const { x, y, width, height } = await screen.bounds();
-    const pictures = [];
     let problem;
     try {
-      for (const step of steps) {
+      for (const [index, step] of steps.entries()) {
         if (step.x == null || !step.action.includes("click")) continue;
         const target = {
           x: Math.round(x + (step.x * width) / 1000),
           y: Math.round(y + (step.y * height) / 1000),
         };
-        const file = `noctalia-opensky-${id}-${pictures.length}.png`;
-        pictures.push(path.join(folder, file));
-        fs.writeFileSync(
-          pictures.at(-1),
-          await pictureOf(target, see, signal),
-          { mode: 0o600 },
-        );
+        const image = await pictureOf(target, see, signal);
+        const file = path.join(folder, `noctalia-opensky-${id}-${index}.png`);
+        shown[index].picture = file;
+        fs.writeFileSync(file, image, { mode: 0o600 });
       }
-      problem = await answerTo({ id, steps: texts, pictures }, signal);
+      problem = await answerTo({ id, steps: shown }, signal);
     } finally {
-      for (const file of pictures) fs.rmSync(file, { force: true });
+      for (const { picture } of shown)
+        if (picture) fs.rmSync(picture, { force: true });
     }
 
     // After Allow, the desktop must be as it was before the question. If the window is
@@ -190,14 +187,14 @@ function createBridge({
     },
     // The reply comes while the panel is still open, because the panel must close after
     // this function read the active window.
-    async ask({ text, display }) {
+    async ask({ text }) {
       if (stopRequest)
         return emit({ type: "error", message: "Opensky still works." });
       const controller = new AbortController();
       const { signal } = controller;
       stopRequest = () => controller.abort();
       const request = String(text).replace(/\s*[\r\n]+\s*/g, " ");
-      desktop.use(display);
+      await desktop.selectDisplay();
       const window = await desktop.activeWindow();
       desktop
         .prepare(window, builtIn(request), signal)
@@ -216,7 +213,7 @@ function createBridge({
       stopRequest?.();
     },
     quit() {
-      setImmediate(end, 0); // after the reply
+      end(0);
     },
   };
 
@@ -247,11 +244,14 @@ function createBridge({
     reply(204);
   });
 
+  // The short wait is for the reply to the last message.
   function end(code) {
     clearTimeout(idle);
-    server.close();
-    server.closeAllConnections();
-    exit(code);
+    setTimeout(() => {
+      server.close();
+      server.closeAllConnections();
+      exit(code);
+    }, 50);
   }
 
   server.listen(0, "127.0.0.1", () => {
@@ -269,12 +269,14 @@ function createBridge({
 if (require.main === module) {
   // An Electron program that Opensky opens would start as Node.js with this variable.
   delete process.env.ELECTRON_RUN_AS_NODE;
-  const app = path.join(
-    path.dirname(process.execPath),
-    "resources",
-    "app.asar",
-    "app",
-  );
+  // The code of Opensky is next to its program. The packages of Arch Linux use the
+  // Electron of the system, and have the code in /usr/lib/opensky.
+  const folder = [
+    path.join(path.dirname(process.execPath), "resources"),
+    "/usr/lib/opensky/resources",
+    "/usr/lib/opensky",
+  ].find((name) => fs.existsSync(path.join(name, "app.asar")));
+  const app = path.join(folder, "app.asar", "app");
   // The same preparation as in bin/opensky-cli.js of Opensky.
   require("node:net").setDefaultAutoSelectFamilyAttemptTimeout(1000);
   require(path.join(app, "certificates")).trustSystem();

@@ -22,6 +22,7 @@ function simulatedHyprland() {
   const monitor = (id, name, workspace) => ({
     id,
     name,
+    focused: id === 0,
     x: 1920 * id,
     y: 0,
     width: 1920,
@@ -52,6 +53,7 @@ function simulatedHyprland() {
     active: "0xb",
     pointer: { x: 2000, y: 10 }, // on the bar of DP-2
     panel: true,
+    panelName: "noctalia-attached-panel",
     works: true, // Hyprland does what the bridge asks
     picture: "same",
     captures: [], // the arguments of each screenshot
@@ -82,7 +84,7 @@ function simulatedHyprland() {
       } else if (point && desktop.works) move(Number(point[1]), Number(point[2]));
       return "ok";
     }
-    const panel = [{ namespace: "noctalia-attached-panel" }];
+    const panel = [{ namespace: desktop.panelName }];
     const answers = {
       monitors: desktop.monitors,
       clients: desktop.windows,
@@ -210,7 +212,7 @@ async function open(
   // The person sends a request in the panel. The panel closes after the reply.
   const askOpen = (text) => {
     desktop.panel = true;
-    return send({ action: "ask", text, display: "DP-2" });
+    return send({ action: "ask", text });
   };
   const ask = async (text) => {
     await askOpen(text);
@@ -225,7 +227,7 @@ test("a click waits for a person, and Allow sends it", async (t) => {
   const { sent, next, ask, answer } = await open(t);
   await ask("save it");
   const question = await next("question");
-  assert.deepEqual(question.steps, ["click at 50% across, 30% down"]);
+  assert.equal(question.steps[0].text, "click at 50% across, 30% down");
   assert.deepEqual(sent, []);
   await answer(question, true);
   assert.equal((await next("done")).text, "Finished: save it");
@@ -253,9 +255,9 @@ test("the question shows the place of the click with a cross", async (t) => {
   const question = await next("question");
   // The target is (1920 + 960, 324).
   assert.ok(desktop.captures.includes("grim -g 2680,244 400x160 -t ppm -"));
-  assert.equal(question.pictures.length, 1);
-  assert.equal(fs.statSync(question.pictures[0]).mode & 0o777, 0o600);
-  const png = fs.readFileSync(question.pictures[0]);
+  const { picture } = question.steps[0];
+  assert.equal(fs.statSync(picture).mode & 0o777, 0o600);
+  const png = fs.readFileSync(picture);
   assert.equal(png.toString("latin1", 1, 4), "PNG");
   const data = png.indexOf("IDAT");
   const rows = zlib.inflateSync(png.subarray(data + 4, data + 4 + png.readUInt32BE(data - 4)));
@@ -281,8 +283,7 @@ test("two clicks have two pictures", async (t) => {
   const { sent, next, ask, answer } = await open(t);
   await ask("save both");
   const question = await next("question");
-  assert.equal(question.steps.length, 2);
-  assert.equal(question.pictures.length, 2);
+  assert.equal(new Set(question.steps.map((step) => step.picture)).size, 2);
   await answer(question, true);
   await next("done");
   assert.deepEqual(sent, ["click", "click"]);
@@ -292,7 +293,7 @@ test("after Allow, it types into the window that was active before", async (t) =
   const { sent, places, next, ask, answer } = await open(t);
   await ask("write hello");
   const question = await next("question");
-  assert.deepEqual(question.steps, ['type "hello"']);
+  assert.deepEqual(question.steps, [{ text: 'type "hello"' }]);
   await answer(question, true);
   await next("done");
   assert.deepEqual(sent, ["type hello"]);
@@ -341,16 +342,18 @@ test("it does not click if the target looks different", async (t) => {
   assert.deepEqual(sent, []);
 });
 
-test("the AI sees only the display with the panel, and not the panel", async (t) => {
-  const { desktop, next, askOpen } = await open(t);
-  await askOpen("look");
-  await sleep(150);
-  assert.deepEqual(desktop.captures, []);
-  desktop.closePanel();
-  await next("done");
-  assert.equal(desktop.captures.length, 1);
-  assert.match(desktop.captures[0], /^grim -o DP-2 /);
-});
+for (const name of ["noctalia-attached-panel", "noctalia-panel"])
+  test(`the AI sees only the display with the panel, and not the panel (${name})`, async (t) => {
+    const { desktop, next, askOpen } = await open(t);
+    desktop.panelName = name;
+    await askOpen("look");
+    await sleep(150);
+    assert.deepEqual(desktop.captures, []);
+    desktop.closePanel();
+    await next("done");
+    assert.equal(desktop.captures.length, 1);
+    assert.match(desktop.captures[0], /^grim -o DP-2 /);
+  });
 
 test("a panel that stays open ends the request", async (t) => {
   const { desktop, next, askOpen } = await open(t, { panelMs: 100 });
@@ -371,11 +374,20 @@ test("the AI cannot type into a window on a different display", async (t) => {
 });
 
 test("a display that is gone ends the request", async (t) => {
-  const { desktop, next, ask } = await open(t);
+  const { desktop, next, askOpen } = await open(t);
+  await askOpen("look");
   desktop.monitors.pop();
-  await ask("look");
+  desktop.closePanel();
   assert.match((await next("error")).message, /display with the panel is gone/);
   assert.deepEqual(desktop.captures, []);
+});
+
+test("without an open panel, a request belongs to the display with the focus", async (t) => {
+  const { desktop, next, send } = await open(t);
+  desktop.closePanel();
+  await send({ action: "ask", text: "look" });
+  await next("done");
+  assert.match(desktop.captures[0], /^grim -o DP-1 /);
 });
 
 test("a scroll from the bar goes to the active window", async (t) => {
@@ -498,7 +510,7 @@ test("other programs do not get the API key", async (t) => {
 test("quit gets a reply, and then the program ends", async (t) => {
   const { state, send } = await open(t);
   assert.equal(await send({ action: "quit" }), 204);
-  await sleep(50);
+  await sleep(100);
   assert.equal(state.ended, 0);
 });
 

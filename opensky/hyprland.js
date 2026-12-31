@@ -6,8 +6,8 @@ const { execFile } = require("node:child_process");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { promisify } = require("node:util");
 
-// The layer name of a Noctalia panel that is attached to the bar.
-const PANEL = "noctalia-attached-panel";
+// The layer names of a Noctalia panel: attached to the bar, or floating.
+const PANEL = /^noctalia-(attached-)?panel$/;
 // A person can open a panel during a request. Opensky waits this long until it closes.
 const PANEL_MS = 60_000;
 
@@ -19,12 +19,17 @@ async function run(...args) {
   }
 }
 
+const hasPanel = ({ levels = {} } = {}) =>
+  Object.values(levels)
+    .flat()
+    .some(({ namespace }) => PANEL.test(namespace));
+
 function middleOf(x, y, width, height) {
   return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
 }
 
 function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
-  let display = ""; // the display where the person opened the panel
+  let display = ""; // the display of the request
 
   const read = async (what) => JSON.parse(await hyprctl("-j", what));
   const cursor = () => read("cursorpos");
@@ -46,11 +51,17 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
       : null;
   }
 
-  async function panelIsOpen() {
-    const { levels = {} } = (await read("layers"))[display] ?? {};
-    return Object.values(levels)
-      .flat()
-      .some(({ namespace }) => namespace.startsWith(PANEL));
+  const panelIsOpen = async () => hasPanel((await read("layers"))[display]);
+
+  // A request belongs to the display where the panel is open. If the person already closed
+  // the panel, it belongs to the display with the focus.
+  async function selectDisplay() {
+    const layers = await read("layers");
+    const monitors = await read("monitors");
+    const selected =
+      monitors.find(({ name }) => hasPanel(layers[name])) ??
+      monitors.find(({ focused }) => focused);
+    display = selected?.name ?? "";
   }
 
   async function panelIsGone(signal) {
@@ -130,13 +141,13 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
   }
 
   return {
-    use: (name) => (display = name),
     activeWindow,
     cursor,
     focus,
     oneDisplay,
     panelIsGone,
     prepare,
+    selectDisplay,
   };
 }
 
