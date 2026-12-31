@@ -8,112 +8,135 @@ const { promisify } = require("node:util");
 
 // The layer name of a Noctalia panel that is attached to the bar.
 const PANEL = "noctalia-attached-panel";
+// A person can open a panel during a request. Opensky waits this long until it closes.
+const PANEL_MS = 60_000;
 
-const run = async (...args) =>
-  (await promisify(execFile)("hyprctl", args, { timeout: 5000 })).stdout;
+async function run(...args) {
+  try {
+    return (await promisify(execFile)("hyprctl", args, { timeout: 5000 })).stdout;
+  } catch {
+    throw Error("Hyprland does not answer.");
+  }
+}
 
-function createDesktop({ hyprctl = run } = {}) {
-  // The display where the person opened the panel.
-  let display = "";
+function middleOf(x, y, width, height) {
+  return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+}
+
+function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
+  let display = ""; // the display where the person opened the panel
 
   const read = async (what) => JSON.parse(await hyprctl("-j", what));
   const cursor = () => read("cursorpos");
+  const movePointer = ({ x, y }) =>
+    hyprctl("dispatch", `hl.dsp.cursor.move({ x = ${x}, y = ${y} })`);
 
-  async function activeWindow() {
-    const { address } = await read("activewindow");
-    return /^0x[0-9a-f]+$/i.test(address) ? address : null;
+  async function monitor() {
+    const found = (await read("monitors")).find(({ name }) => name === display);
+    if (!found) throw Error("The display with the panel is gone. Ask again.");
+    return found;
   }
 
-  // An open panel must not be in a picture for the AI.
-  async function panelIsGone() {
-    for (let i = 0; i < 40; i++) {
-      const layers = Object.values(await read("layers")).flatMap(({ levels }) =>
-        Object.values(levels).flat(),
-      );
-      if (!layers.some(({ namespace }) => namespace.startsWith(PANEL))) return;
+  // The active window, if it is on that display.
+  async function activeWindow() {
+    const { id } = await monitor();
+    const { address, at, size, ...window } = await read("activewindow");
+    return window.monitor === id && /^0x[0-9a-f]+$/i.test(address)
+      ? { address, middle: middleOf(...at, ...size) }
+      : null;
+  }
+
+  async function panelIsOpen() {
+    const { levels = {} } = (await read("layers"))[display] ?? {};
+    return Object.values(levels)
+      .flat()
+      .some(({ namespace }) => namespace.startsWith(PANEL));
+  }
+
+  async function panelIsGone(signal) {
+    const end = Date.now() + panelMs;
+    while (await panelIsOpen()) {
+      if (signal?.aborted) throw Error("Cancelled");
+      if (Date.now() > end)
+        throw Error("The panel is still open. Close it, and ask again.");
       await sleep(50);
     }
   }
 
-  // The visible windows at a point, with the display of each one.
-  async function windowsAt({ x, y }) {
-    const [monitors, windows] = await Promise.all([
-      read("monitors"),
-      read("clients"),
-    ]);
-    const shown = monitors.flatMap((monitor) => [
-      monitor.activeWorkspace?.id,
-      monitor.specialWorkspace?.id,
-    ]);
-    return windows
-      .filter(
-        ({ mapped, hidden, pinned, workspace, at, size }) =>
-          mapped &&
-          !hidden &&
-          (pinned || shown.includes(workspace.id)) &&
-          x >= at[0] &&
-          y >= at[1] &&
-          x < at[0] + size[0] &&
-          y < at[1] + size[1],
-      )
-      .map(({ address, monitor }) => ({
-        address,
-        display: monitors.find(({ id }) => id === monitor)?.name,
-      }));
-  }
-
-  // Hyprland also moves the pointer to the middle of the window. After that, the pointer
-  // goes to `place`, but not above a different window, because that window would get the
-  // keyboard. Without a second movement, Hyprland sends a scroll to the earlier place.
-  async function focus(address, place) {
-    await hyprctl("dispatch", `hl.dsp.focus({ window = "address:${address}" })`);
-    const there = place ? await windowsAt(place) : [];
-    const allowed =
-      place &&
-      (!there.length || there.some((window) => window.address === address));
-    const { x, y } = allowed ? place : await cursor();
-    await hyprctl("dispatch", `hl.dsp.cursor.move({ x = ${x}, y = ${y} })`);
-  }
-
-  // Before a request, the window that was active before the panel gets the keyboard back.
-  // A scroll also needs the pointer above a window, and not on the bar.
-  async function giveBack(window, { movePointer }) {
-    await panelIsGone();
-    if (!window) return;
-    const place = await cursor();
-    const onWindow = (await windowsAt(place)).some(
-      (other) => !display || other.display === display,
+  // Is this point on a window of that display, and not on the bar or on the desktop?
+  async function onWindow({ x, y }) {
+    const { id, activeWorkspace, specialWorkspace } = await monitor();
+    const shown = [activeWorkspace.id, specialWorkspace?.id];
+    return (await read("clients")).some(
+      ({ monitor, mapped, hidden, pinned, workspace, at, size }) =>
+        monitor === id &&
+        mapped &&
+        !hidden &&
+        (pinned || shown.includes(workspace.id)) &&
+        x >= at[0] &&
+        y >= at[1] &&
+        x < at[0] + size[0] &&
+        y < at[1] + size[1],
     );
-    if (movePointer && !onWindow) return focus(window);
-    if ((await activeWindow()) !== window) await focus(window, place);
+  }
+
+  // Gives the keyboard to a window and puts the pointer at `place`. If a different window
+  // takes the keyboard there, the pointer goes to the middle of the correct window. The
+  // pointer always gets a new position, because Hyprland sends a scroll to the last one.
+  async function focus(window, place = window.middle) {
+    for (const point of [place, window.middle]) {
+      await hyprctl(
+        "dispatch",
+        `hl.dsp.focus({ window = "address:${window.address}" })`,
+      );
+      await movePointer(point);
+      if ((await activeWindow())?.address === window.address) return;
+    }
+  }
+
+  // Before a request, `window` gets the keyboard back from the panel. The pointer goes to
+  // it from the bar, because a scroll on the bar does something else. `action` is the
+  // built-in command. A click means the place of the pointer, so nothing changes before it.
+  async function prepare(window, action, signal) {
+    await panelIsGone(signal);
+    if (action.includes("click")) return;
+    const place = await cursor();
+    if (!(await onWindow(place))) {
+      if (window) return focus(window);
+      const { x, y, width, height, scale, transform } = await monitor();
+      const size = [width / scale, height / scale];
+      return movePointer(middleOf(x, y, ...(transform % 2 ? size.reverse() : size)));
+    }
+    if (action === "scroll" || !window) return;
+    if ((await activeWindow())?.address !== window.address)
+      await focus(window, place);
   }
 
   // Opensky refuses to work with more than one display on Hyprland, because a picture must
-  // never show a second one by accident. Thus it gets only the display with the panel. A
-  // window on a different display counts as no window, so the AI cannot type there.
+  // never show a second one by accident. Thus it gets only the display with the panel, and
+  // no picture while a panel is open there. Without an active window, it does not type: that
+  // is so for a window on a different display, and for an open panel, which has the keyboard.
   function oneDisplay(exec) {
     return async (file, args, ...rest) => {
+      if (file === "grim")
+        await panelIsGone(rest.find((option) => option instanceof AbortSignal));
       const out = await exec(file, args, ...rest);
-      const what = file === "hyprctl" && args[0] === "-j" ? args[1] : "";
-      if (!display || !["monitors", "activewindow"].includes(what)) return out;
-      const value = JSON.parse(out);
-      if (what === "monitors")
-        return JSON.stringify(value.filter(({ name }) => name === display));
-      const monitor = (await read("monitors")).find(
-        ({ id }) => id === value.monitor,
-      );
-      return monitor?.name === display ? out : "{}";
+      if (file !== "hyprctl" || args[0] !== "-j") return out;
+      if (args[1] === "monitors") return JSON.stringify([await monitor()]);
+      if (args[1] === "activewindow")
+        return (await panelIsOpen()) || !(await activeWindow()) ? "{}" : out;
+      return out;
     };
   }
 
   return {
-    use: (name) => (display = name || ""),
+    use: (name) => (display = name),
     activeWindow,
     cursor,
     focus,
-    giveBack,
     oneDisplay,
     panelIsGone,
+    prepare,
   };
 }
 

@@ -13,11 +13,14 @@ const http = require("node:http");
 const path = require("node:path");
 const { PassThrough } = require("node:stream");
 const { createDesktop } = require("./hyprland.js");
+const { pictureOf } = require("./picture.js");
 
 // The time limit of Opensky for a question. No answer means no.
 const ANSWER_MS = 24_000;
 // The program ends after this time without a message or an event.
 const IDLE_MS = 10 * 60_000;
+// Noctalia loses a line above 64 KiB, so the texts must be shorter.
+const TEXT_LIMIT = 10_000;
 
 // The environment variables that opensky-cli reads.
 const KEY_NAMES = {
@@ -30,9 +33,10 @@ function createBridge({
   app,
   stdout = process.stdout,
   exit = process.exit,
+  folder = process.env.XDG_RUNTIME_DIR,
   answerMs = ANSWER_MS,
   idleMs = IDLE_MS,
-  pictures = process.env.XDG_RUNTIME_DIR,
+  panelMs,
   hyprctl,
   exec,
   ...deps
@@ -43,58 +47,45 @@ function createBridge({
   const { createScreen, run } = opensky("headless", "capture");
   const { LocalCommands } = opensky("commands");
 
-  const desktop = createDesktop({ hyprctl });
+  const desktop = createDesktop({ hyprctl, panelMs });
+  const see = desktop.oneDisplay(exec ?? run);
   const requests = new PassThrough();
   const signals = new EventEmitter();
   const key = randomBytes(24).toString("base64url");
   let screen;
-  let before = null; // the active window when the panel opened
-  let question = null;
+  let stopRequest = null; // a function while a request runs
+  let question = null; // the open question
   let started = false;
   let idle = null;
 
-  function stayOpen() {
+  function emit(event) {
     clearTimeout(idle);
-    idle = setTimeout(() => end(0), idleMs);
+    idle = setTimeout(() => end(0), idleMs).unref();
+    stdout.write(JSON.stringify(event) + "\n");
   }
+  function fail(error) {
+    stopRequest = null;
+    emit({ type: "error", message: error.message });
+  }
+  // Each line from opensky-cli is one event.
   const output = {
-    write(text) {
-      stayOpen();
-      return stdout.write(text);
+    write(line) {
+      const event = JSON.parse(line);
+      if (event.type === "done" || event.type === "error") stopRequest = null;
+      if (event.text?.length > TEXT_LIMIT)
+        event.text = event.text.slice(0, TEXT_LIMIT) + "…";
+      emit(event);
     },
   };
-  const emit = (event) => output.write(JSON.stringify(event) + "\n");
 
-  // "Click" and "double click" mean the place of the pointer, so it must not move before
-  // them. If a later version of Opensky cannot tell this, the pointer never moves.
-  function isClick(text) {
+  // The action of a built-in command, for example "scroll". If a later version of Opensky
+  // cannot tell it, the request counts as a click, so that the pointer does not move.
+  function builtIn(text) {
     try {
-      return /click/.test(new LocalCommands().peek(text)?.action ?? "");
+      return new LocalCommands().peek(text)?.action ?? "";
     } catch {
-      return true;
+      return "click";
     }
-  }
-
-  // The place of the first click. It is always in the middle of the picture.
-  async function picture(steps, id) {
-    const step = steps.find(
-      ({ action, x }) => x != null && action.includes("click"),
-    );
-    if (!step || !pictures) return "";
-    const { width, height } = await screen.bounds();
-    const w = 2 * Math.min(step.x, 1000 - step.x, (200 * 1000) / width);
-    const h = 2 * Math.min(step.y, 1000 - step.y, (80 * 1000) / height);
-    const image = await screen.crop({
-      x: step.x - w / 2,
-      y: step.y - h / 2,
-      w,
-      h,
-    });
-    const file = path.join(pictures, `noctalia-opensky-${id}.png`);
-    fs.writeFileSync(file, Buffer.from(image.split(",")[1], "base64"), {
-      mode: 0o600,
-    });
-    return file;
   }
 
   // Resolves to the reason why the steps must not run, or to null.
@@ -120,28 +111,51 @@ function createBridge({
   }
 
   // opensky-cli asks before each click and before it types. Its own prompt needs a
-  // terminal. Here a person answers in the panel.
+  // terminal. Here a person answers in the panel, and sees a picture of each click.
   async function approve(steps, signal) {
+    const texts = steps.map(describe);
+    if (texts.join("").length > TEXT_LIMIT)
+      throw Error("The text is too long for the panel. Nothing was sent.");
     const id = randomBytes(8).toString("hex");
     const window = await desktop.activeWindow();
     const place = await desktop.cursor();
-    const image = await picture(steps, id).catch(() => "");
-    const problem = await answerTo(
-      { id, steps: steps.map(describe), picture: image },
-      signal,
-    );
-    if (image) fs.rmSync(image, { force: true });
+    const { x, y, width, height } = await screen.bounds();
+    const pictures = [];
+    let problem;
+    try {
+      for (const step of steps) {
+        if (step.x == null || !step.action.includes("click")) continue;
+        const target = {
+          x: Math.round(x + (step.x * width) / 1000),
+          y: Math.round(y + (step.y * height) / 1000),
+        };
+        const file = `noctalia-opensky-${id}-${pictures.length}.png`;
+        pictures.push(path.join(folder, file));
+        fs.writeFileSync(
+          pictures.at(-1),
+          await pictureOf(target, see, signal),
+          { mode: 0o600 },
+        );
+      }
+      problem = await answerTo({ id, steps: texts, pictures }, signal);
+    } finally {
+      for (const file of pictures) fs.rmSync(file, { force: true });
+    }
 
     // After Allow, the desktop must be as it was before the question. If the window is
     // active before the panel closes, it stays active. In all other cases, the person
     // possibly uses a different window now, and that one keeps the keyboard.
-    const active = problem ? await desktop.activeWindow() : window;
-    const point = problem ? await desktop.cursor() : place;
-    if (active && !problem) await desktop.focus(active, point);
-    emit({ type: "answered", id });
+    let [keep, point] = [window, place];
+    try {
+      if (problem)
+        [keep, point] = [await desktop.activeWindow(), await desktop.cursor()];
+      else if (window) await desktop.focus(window, place);
+    } finally {
+      emit({ type: "answered", id });
+    }
     await desktop.panelIsGone();
-    if (active && (await desktop.activeWindow()) !== active)
-      await desktop.focus(active, point);
+    if (keep && (await desktop.activeWindow())?.address !== keep.address)
+      await desktop.focus(keep, point);
     if (problem) throw Error(problem);
   }
 
@@ -162,38 +176,44 @@ function createBridge({
         stdin: requests,
         stdout: output,
         // With --json, only a failed start writes here.
-        stderr: {
-          write: (text) => emit({ type: "error", message: text.trim() }),
-        },
+        stderr: { write: (text) => fail(Error(text.trim())) },
         signals,
         approve,
-        // The answer comes from the panel. Thus the typed text cannot go into
-        // the terminal that asked, because there is no terminal.
+        // opensky-cli refuses to type if the text can go into the terminal that asked.
+        // This program has no terminal, because the person answers in the panel.
         remote: async () => true,
-        createScreen: () =>
-          (screen = createScreen({ exec: desktop.oneDisplay(exec ?? run) })),
+        createScreen: () => (screen = createScreen({ exec: see })),
         ...deps,
-      }).then(end, (error) => {
-        emit({ type: "error", message: error.message });
-        end(1);
-      });
+      })
+        .catch(fail)
+        .then(end);
     },
-    // The panel opened on this display.
-    async open({ display }) {
-      desktop.use(display);
-      before = await desktop.activeWindow();
-    },
-    async ask({ text }) {
+    // The reply comes while the panel is still open, because the panel must close after
+    // this function read the active window.
+    async ask({ text, display }) {
+      if (stopRequest)
+        return emit({ type: "error", message: "Opensky still works." });
+      const controller = new AbortController();
+      const { signal } = controller;
+      stopRequest = () => controller.abort();
       const request = String(text).replace(/\s*[\r\n]+\s*/g, " ");
-      await desktop.giveBack(before, { movePointer: !isClick(request) });
-      requests.write(request + "\n");
+      desktop.use(display);
+      const window = await desktop.activeWindow();
+      desktop
+        .prepare(window, builtIn(request), signal)
+        .then(() => {
+          if (signal.aborted) throw Error("Cancelled");
+          stopRequest = () => signals.emit("SIGINT");
+          requests.write(request + "\n");
+        })
+        .catch(fail);
     },
     answer({ id, allow }) {
       if (question?.id === id)
         question.finish(allow === true ? null : "Action cancelled");
     },
     stop() {
-      signals.emit("SIGINT");
+      stopRequest?.();
     },
     quit() {
       end(0);
@@ -219,14 +239,12 @@ function createBridge({
       return reply(400);
     }
     if (!Object.hasOwn(actions, message?.action)) return reply(400);
-    stayOpen();
     try {
       await actions[message.action](message);
-      reply(204);
     } catch (error) {
-      emit({ type: "error", message: error.message });
-      reply(500);
+      fail(error);
     }
+    reply(204);
   });
 
   function end(code) {

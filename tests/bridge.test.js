@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const zlib = require("node:zlib");
 const { createBridge } = require("../opensky/bridge.js");
 
 const app =
@@ -41,24 +42,26 @@ function simulatedHyprland() {
     hidden: false,
     pinned: false,
   });
-  const monitors = [monitor(0, "DP-1", 1), monitor(1, "DP-2", 6)];
-  const windows = [
-    window("0xa", 0, 1, 0, 1920),
-    window("0xb", 1, 6, 2520, 1320),
-    window("0xc", 1, 6, 1920, 600),
-  ];
   const desktop = {
+    monitors: [monitor(0, "DP-1", 1), monitor(1, "DP-2", 6)],
+    windows: [
+      window("0xa", 0, 1, 0, 1920),
+      window("0xb", 1, 6, 2520, 1320),
+      window("0xc", 1, 6, 1920, 600),
+    ],
     active: "0xb",
     pointer: { x: 2000, y: 10 }, // on the bar of DP-2
     panel: true,
     works: true, // Hyprland does what the bridge asks
     picture: "same",
     captures: [], // the arguments of each screenshot
+    window,
   };
-  // With follow_mouse = 1, the window below the pointer gets the keyboard.
+  // With follow_mouse = 1, the window below the pointer gets the keyboard. The last window
+  // of the list is the highest one.
   function move(x, y) {
     desktop.pointer = { x, y };
-    const below = windows.find(
+    const below = desktop.windows.findLast(
       ({ at, size }) =>
         x >= at[0] && y >= at[1] && x < at[0] + size[0] && y < at[1] + size[1],
     );
@@ -73,17 +76,18 @@ function simulatedHyprland() {
       const address = /address:(0x[0-9a-f]+)/.exec(text)?.[1];
       const point = /x = (-?\d+), y = (-?\d+)/.exec(text);
       if (address && desktop.works) {
-        const { at, size } = windows.find((w) => w.address === address);
+        const { at, size } = desktop.windows.find((w) => w.address === address);
         move(at[0] + size[0] / 2, at[1] + size[1] / 2);
+        desktop.active = address;
       } else if (point && desktop.works) move(Number(point[1]), Number(point[2]));
       return "ok";
     }
     const panel = [{ namespace: "noctalia-attached-panel" }];
     const answers = {
-      monitors,
-      clients: windows,
+      monitors: desktop.monitors,
+      clients: desktop.windows,
       cursorpos: desktop.pointer,
-      activewindow: windows.find((w) => w.address === desktop.active) ?? {},
+      activewindow: desktop.windows.find((w) => w.address === desktop.active) ?? {},
       layers: {
         "DP-1": { levels: { 2: [] } },
         "DP-2": { levels: { 2: desktop.panel ? panel : [] } },
@@ -94,7 +98,13 @@ function simulatedHyprland() {
   desktop.exec = async (file, args) => {
     if (file === "hyprctl") return desktop.hyprctl(...args);
     desktop.captures.push([file, ...args].join(" "));
-    return Buffer.from(desktop.picture);
+    if (desktop.panel) desktop.captures.push("the panel is in this picture");
+    if (!args.includes("ppm")) return Buffer.from(desktop.picture);
+    const [width, height] = args[1].split(" ")[1].split("x").map(Number);
+    return Buffer.concat([
+      Buffer.from(`P6\n${width} ${height}\n255\n`),
+      Buffer.alloc(width * height * 3, 100),
+    ]);
   };
   return desktop;
 }
@@ -102,6 +112,11 @@ function simulatedHyprland() {
 // What the simulated AI does for each request.
 const plans = {
   "save it": [{ action: "click", x: 500, y: 300 }],
+  "open the corner menu": [{ action: "click", x: 0, y: 1000 }],
+  "save both": [
+    { action: "click", x: 500, y: 300 },
+    { action: "click", x: 700, y: 300 },
+  ],
   "write hello": [{ action: "type", text: "hello" }],
 };
 
@@ -110,21 +125,23 @@ async function open(
   { settings = { provider: "openrouter", apiKey: "secret-key" }, ...options } = {},
 ) {
   const desktop = simulatedHyprland();
-  const pictures = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-"));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-"));
   const events = [];
   const sent = []; // the steps that reach the desktop
   const places = []; // the pointer and the active window at each of them
   const models = []; // the key of each conversation
-  const state = { ended: null };
+  const state = { ended: null, beforeStep: () => {} };
   class Model {
     constructor(key, callbacks) {
       this.callbacks = callbacks;
       models.push(key);
     }
     async ask(text) {
-      if (text === "look") await this.callbacks.frame();
-      else await this.callbacks.act(plans[text]);
-      this.callbacks.done("Finished: " + text);
+      const { act, done, frame } = this.callbacks;
+      if (text === "talk") return done("a".repeat(100_000));
+      if (text === "look") await frame();
+      else await act(plans[text]);
+      done("Finished: " + text);
     }
     fail(message) {
       this.callbacks.error(message);
@@ -134,20 +151,17 @@ async function open(
   }
   const bridge = createBridge({
     app,
-    pictures,
+    folder,
     hyprctl: desktop.hyprctl,
     exec: desktop.exec,
     stdout: {
-      write(text) {
-        for (const line of text.split("\n").filter(Boolean)) {
-          const event = JSON.parse(line);
-          events.push(event);
-          // The panel opens, and the person moves the pointer to a button.
-          if (event.type === "question")
-            Object.assign(desktop, { panel: true, pointer: { x: 2050, y: 200 } });
-          if (event.type === "answered") desktop.closePanel();
-        }
-        return true;
+      write(line) {
+        const event = JSON.parse(line);
+        events.push(event);
+        // The panel opens, and the person moves the pointer to a button.
+        if (event.type === "question")
+          Object.assign(desktop, { panel: true, pointer: { x: 2050, y: 200 } });
+        if (event.type === "answered") desktop.closePanel();
       },
     },
     exit: (code) => (state.ended = code),
@@ -157,6 +171,7 @@ async function open(
     createRunner: () => ({
       async act(steps, { signal, verify } = {}) {
         for (const step of steps) {
+          state.beforeStep();
           await verify?.(step, step.action);
           signal?.throwIfAborted();
           sent.push(step.action + (step.text ? " " + step.text : ""));
@@ -169,7 +184,7 @@ async function open(
   });
   t.after(() => {
     bridge.end(0);
-    fs.rmSync(pictures, { recursive: true });
+    fs.rmSync(folder, { recursive: true });
   });
 
   let read = 0;
@@ -179,7 +194,7 @@ async function open(
         const event = events[read++];
         if (event.type === type) return event;
       }
-    throw Error(`No event "${type}" in ${JSON.stringify(events)}`);
+    throw Error(`No event "${type}" in ${JSON.stringify(events).slice(0, 2000)}`);
   }
   const ready = await next("ready");
   const send = async (message, key = ready.key) => {
@@ -191,14 +206,19 @@ async function open(
     return response.status;
   };
   await send({ action: "start", ...settings });
-  await send({ action: "open", display: "DP-2" });
-  const ask = (text) => {
+  // The person sends a request in the panel. The panel closes after the reply.
+  const askOpen = (text) => {
+    desktop.panel = true;
+    return send({ action: "ask", text, display: "DP-2" });
+  };
+  const ask = async (text) => {
+    await askOpen(text);
     desktop.closePanel();
-    return send({ action: "ask", text });
   };
   const answer = ({ id }, allow) => send({ action: "answer", id, allow });
-  return { desktop, events, sent, places, models, state, next, send, ask, answer };
+  return { desktop, events, folder, sent, places, models, state, next, send, askOpen, ask, answer };
 }
+const noAI = { settings: {}, providers: undefined };
 
 test("a click waits for a person, and Allow sends it", async (t) => {
   const { sent, next, ask, answer } = await open(t);
@@ -226,28 +246,45 @@ test("no answer means no", async (t) => {
   assert.deepEqual(sent, []);
 });
 
-test("Stop closes a question, and a late Allow has no effect", async (t) => {
-  const { sent, next, send, ask, answer } = await open(t);
+test("the question shows the place of the click with a cross", async (t) => {
+  const { desktop, folder, next, ask, answer } = await open(t);
   await ask("save it");
   const question = await next("question");
-  await send({ action: "stop" });
-  assert.match((await next("error")).message, /cancelled/i);
+  // The target is (1920 + 960, 324).
+  assert.ok(desktop.captures.includes("grim -g 2680,244 400x160 -t ppm -"));
+  assert.equal(question.pictures.length, 1);
+  assert.equal(fs.statSync(question.pictures[0]).mode & 0o777, 0o600);
+  const png = fs.readFileSync(question.pictures[0]);
+  assert.equal(png.toString("latin1", 1, 4), "PNG");
+  const data = png.indexOf("IDAT");
+  const rows = zlib.inflateSync(png.subarray(data + 4, data + 4 + png.readUInt32BE(data - 4)));
+  const pixel = (x, y) => [...rows.subarray(y * 1201 + 1 + x * 3, y * 1201 + 4 + x * 3)];
+  assert.deepEqual(pixel(200, 80), [100, 100, 100]);
+  assert.deepEqual(pixel(220, 80), [255, 0, 0]);
+  assert.deepEqual(pixel(200, 60), [255, 0, 0]);
   await answer(question, true);
-  await sleep(150);
-  assert.deepEqual(sent, []);
+  await next("done");
+  assert.deepEqual(fs.readdirSync(folder), []);
 });
 
-test("the question shows the place of the click", async (t) => {
+test("the picture has its full size at the edge of the display", async (t) => {
   const { desktop, next, ask, answer } = await open(t);
-  await ask("save it");
-  const { id, picture } = await next("question");
-  assert.equal(fs.readFileSync(picture, "utf8"), "same");
-  assert.equal(fs.statSync(picture).mode & 0o777, 0o600);
-  // 400 x 160 pixels, with the target (1920 + 960, 324) in the middle
-  assert.ok(desktop.captures.some((c) => c.includes("-g 2680,244 400x160")));
-  await answer({ id }, true);
+  await ask("open the corner menu");
+  const question = await next("question");
+  assert.ok(desktop.captures.includes("grim -g 1720,1000 400x160 -t ppm -"));
+  await answer(question, false);
+  await next("error");
+});
+
+test("two clicks have two pictures", async (t) => {
+  const { sent, next, ask, answer } = await open(t);
+  await ask("save both");
+  const question = await next("question");
+  assert.equal(question.steps.length, 2);
+  assert.equal(question.pictures.length, 2);
+  await answer(question, true);
   await next("done");
-  assert.ok(!fs.existsSync(picture));
+  assert.deepEqual(sent, ["click", "click"]);
 });
 
 test("after Allow, it types into the window that was active before", async (t) => {
@@ -255,6 +292,18 @@ test("after Allow, it types into the window that was active before", async (t) =
   await ask("write hello");
   const question = await next("question");
   assert.deepEqual(question.steps, ['type "hello"']);
+  await answer(question, true);
+  await next("done");
+  assert.deepEqual(sent, ["type hello"]);
+  assert.equal(places[0].window, "0xb");
+});
+
+test("that window gets the keyboard also if a floating window is at the pointer", async (t) => {
+  const { desktop, sent, places, next, ask, answer } = await open(t);
+  desktop.pointer = { x: 2600, y: 100 };
+  await ask("write hello");
+  const question = await next("question");
+  desktop.windows.push({ ...desktop.window("0xf", 1, 6, 2520, 300), size: [300, 300] });
   await answer(question, true);
   await next("done");
   assert.deepEqual(sent, ["type hello"]);
@@ -271,6 +320,16 @@ test("it types nothing if that window does not become active again", async (t) =
   assert.deepEqual(sent, []);
 });
 
+test("it types nothing if the person opens the panel", async (t) => {
+  const { desktop, sent, state, next, ask, answer } = await open(t);
+  await ask("write hello");
+  const question = await next("question");
+  state.beforeStep = () => (desktop.panel = true);
+  await answer(question, true);
+  assert.match((await next("error")).message, /changed/);
+  assert.deepEqual(sent, []);
+});
+
 test("it does not click if the target looks different", async (t) => {
   const { desktop, sent, next, ask, answer } = await open(t);
   await ask("save it");
@@ -281,33 +340,45 @@ test("it does not click if the target looks different", async (t) => {
   assert.deepEqual(sent, []);
 });
 
-test("the AI sees only the display with the panel", async (t) => {
-  const { desktop, next, ask } = await open(t);
-  await ask("look");
+test("the AI sees only the display with the panel, and not the panel", async (t) => {
+  const { desktop, next, askOpen } = await open(t);
+  await askOpen("look");
+  await sleep(150);
+  assert.deepEqual(desktop.captures, []);
+  desktop.closePanel();
   await next("done");
   assert.equal(desktop.captures.length, 1);
   assert.match(desktop.captures[0], /^grim -o DP-2 /);
 });
 
+test("a panel that stays open ends the request", async (t) => {
+  const { desktop, next, askOpen } = await open(t, { panelMs: 100 });
+  await askOpen("look");
+  assert.match((await next("error")).message, /panel is still open/);
+  assert.deepEqual(desktop.captures, []);
+});
+
 test("the AI cannot type into a window on a different display", async (t) => {
-  const { desktop, sent, next, send, ask } = await open(t);
-  desktop.active = "0xa";
-  await send({ action: "open", display: "DP-2" });
+  const { desktop, sent, next, ask, answer } = await open(t);
   await ask("write hello");
-  assert.match((await next("error")).message, /window has focus/);
+  const question = await next("question");
+  desktop.works = false;
+  desktop.pointer = { x: 500, y: 500 };
+  await answer(question, true);
+  assert.match((await next("error")).message, /window answered|changed/);
   assert.deepEqual(sent, []);
 });
 
-test("without the name of the display, Opensky refuses two displays", async (t) => {
-  const { desktop, next, send, ask } = await open(t);
-  await send({ action: "open" });
-  await ask("save it");
-  assert.match((await next("error")).message, /single active output/);
+test("a display that is gone ends the request", async (t) => {
+  const { desktop, next, ask } = await open(t);
+  desktop.monitors.pop();
+  await ask("look");
+  assert.match((await next("error")).message, /display with the panel is gone/);
   assert.deepEqual(desktop.captures, []);
 });
 
 test("a scroll from the bar goes to the active window", async (t) => {
-  const { events, sent, places, next, ask } = await open(t, { settings: {}, providers: undefined });
+  const { events, sent, places, next, ask } = await open(t, noAI);
   await ask("scroll down");
   await next("done");
   assert.deepEqual(sent, ["scroll"]);
@@ -315,33 +386,75 @@ test("a scroll from the bar goes to the active window", async (t) => {
   assert.ok(!events.some((event) => event.type === "question"));
 });
 
+test("a scroll does not go to a different display", async (t) => {
+  const { desktop, places, next, ask } = await open(t, noAI);
+  Object.assign(desktop, { active: "0xa", pointer: { x: 500, y: 500 } });
+  await ask("scroll down");
+  await next("done");
+  assert.deepEqual(places, [{ x: 2880, y: 540, window: "0xb" }]);
+});
+
+test("a scroll stays above the window below the pointer", async (t) => {
+  const { desktop, places, next, ask } = await open(t, noAI);
+  desktop.pointer = { x: 2000, y: 700 };
+  await ask("scroll down");
+  await next("done");
+  assert.deepEqual(places, [{ x: 2000, y: 700, window: "0xc" }]);
+});
+
 test("a click command never moves the pointer", async (t) => {
-  const { sent, places, next, ask } = await open(t, { settings: {}, providers: undefined });
+  const { sent, places, next, ask } = await open(t, noAI);
   await ask("click");
   await next("done");
   assert.deepEqual(sent, ["click"]);
   assert.deepEqual(places, [{ x: 2000, y: 10, window: "0xb" }]);
 });
 
-test("a request waits until the panel is closed", async (t) => {
-  const { desktop, sent, next, send } = await open(t, { settings: {}, providers: undefined });
-  const asked = send({ action: "ask", text: "scroll down" });
+test("Stop closes a question, and a late Allow has no effect", async (t) => {
+  const { sent, next, send, ask, answer } = await open(t);
+  await ask("save it");
+  const question = await next("question");
+  await send({ action: "stop" });
+  assert.match((await next("error")).message, /cancelled/i);
+  await next("answered");
+  await answer(question, true);
   await sleep(150);
   assert.deepEqual(sent, []);
+});
+
+test("Stop works before the request is at Opensky, and the next request works", async (t) => {
+  const { desktop, sent, state, next, send, askOpen, ask } = await open(t, noAI);
+  await askOpen("scroll down");
+  await send({ action: "stop" });
+  assert.match((await next("error")).message, /cancelled/i);
   desktop.closePanel();
-  await asked;
+  await sleep(100);
+  assert.deepEqual(sent, []);
+  await ask("scroll down");
   await next("done");
   assert.deepEqual(sent, ["scroll"]);
+  assert.equal(state.ended, null);
 });
 
-test("without an AI, a different request gives an error", async (t) => {
-  const { sent, next, ask } = await open(t, { settings: {}, providers: undefined });
+test("Stop without a request does nothing", async (t) => {
+  const { state, send } = await open(t);
+  await send({ action: "stop" });
+  await sleep(100);
+  assert.equal(state.ended, null);
+});
+
+test("a second request does not disturb the first one", async (t) => {
+  const { sent, next, ask, answer } = await open(t);
   await ask("save it");
-  assert.match((await next("error")).message, /provider/i);
-  assert.deepEqual(sent, []);
+  const question = await next("question");
+  await ask("look");
+  assert.match((await next("error")).message, /still works/);
+  await answer(question, true);
+  assert.equal((await next("done")).text, "Finished: save it");
+  assert.deepEqual(sent, ["click"]);
 });
 
-test("a second request continues the conversation", async (t) => {
+test("a request after the first one continues the conversation", async (t) => {
   const { sent, models, next, ask, answer } = await open(t);
   for (const text of ["save it", "write hello"]) {
     await ask(text);
@@ -350,6 +463,19 @@ test("a second request continues the conversation", async (t) => {
   }
   assert.deepEqual(sent, ["click", "type hello"]);
   assert.equal(models.length, 1);
+});
+
+test("without an AI, a request that needs one gives an error", async (t) => {
+  const { sent, next, ask } = await open(t, noAI);
+  await ask("save it");
+  assert.match((await next("error")).message, /provider/i);
+  assert.deepEqual(sent, []);
+});
+
+test("a long answer is cut", async (t) => {
+  const { next, ask } = await open(t);
+  await ask("talk");
+  assert.equal((await next("done")).text.length, 10_001);
 });
 
 test("a message without the key has no effect", async (t) => {
