@@ -97,7 +97,10 @@ function simulatedHyprland() {
     const panel = [{ namespace: desktop.panelName }];
     const answers = {
       monitors: desktop.monitors,
-      clients: desktop.windows,
+      clients: desktop.windows.map((w, index) => ({
+        ...w,
+        focusHistoryID: w.address === desktop.active ? 0 : index + 1,
+      })),
       cursorpos: desktop.pointer,
       activewindow: desktop.windows.find((w) => w.address === desktop.active) ?? {},
       layers: {
@@ -352,6 +355,17 @@ test("it types nothing if that window does not become active again", async (t) =
   assert.deepEqual(sent, []);
 });
 
+test("if the active window is on a different display, it uses the last window here", async (t) => {
+  const { desktop, sent, places, next, ask, answer } = await open(t);
+  desktop.windows.reverse(); // the last used window on DP-2 is 0xc
+  desktop.active = "0xa";
+  await ask("write hello");
+  await answer(await next("question"), true);
+  await next("done");
+  assert.deepEqual(sent, ["type hello"]);
+  assert.equal(places[0].window, "0xc");
+});
+
 test("it stops typing if the person opens the panel", async (t) => {
   const { desktop, sent, state, next, ask, answer } = await open(t);
   await ask("write hello");
@@ -360,6 +374,18 @@ test("it stops typing if the person opens the panel", async (t) => {
   await answer(question, true);
   assert.match((await next("error")).message, /changed/);
   assert.deepEqual(sent, ["type h"]);
+});
+
+test("without an active window, the pointer goes back before a click", async (t) => {
+  const { desktop, sent, next, ask, answer } = await open(t);
+  desktop.windows.length = 1; // only the window on DP-1
+  desktop.active = "0xa";
+  await ask("save it");
+  const question = await next("question");
+  desktop.pointer = { x: 2880, y: 324 }; // the button Allow is above the target
+  await answer(question, true);
+  await next("done");
+  assert.deepEqual(sent, ["left click 1"]);
 });
 
 test("it does not click if the target looks different", async (t) => {
@@ -442,7 +468,7 @@ test("a scroll does not go to a different display", async (t) => {
   Object.assign(desktop, { active: "0xa", pointer: { x: 500, y: 500 } });
   await ask("scroll down");
   await next("done");
-  assert.deepEqual(places, [{ x: 2880, y: 540, window: "0xb" }]);
+  assert.deepEqual(places, [{ x: 3180, y: 560, window: "0xb" }]);
 });
 
 test("a scroll stays above the window below the pointer", async (t) => {

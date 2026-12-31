@@ -145,6 +145,7 @@ function createBridge({
         if (problem)
           [keep, point] = [await desktop.activeWindow(), await desktop.cursor()];
         else if (window) await desktop.focus(window, place);
+        else await desktop.movePointer(place);
       } finally {
         emit({ type: "answered", id });
       }
@@ -188,8 +189,8 @@ function createBridge({
         .catch(fail)
         .then(end);
     },
-    // The reply comes while the panel is still open, because the panel must close after
-    // this function read the active window.
+    // The reply comes while the panel is still open, because a different window can become
+    // the last used one when the panel closes.
     async ask({ text }) {
       if (stopRequest)
         return emit({ type: "error", message: "Opensky still works." });
@@ -198,7 +199,7 @@ function createBridge({
       stopRequest = () => controller.abort();
       const request = String(text).replace(/\s*[\r\n]+\s*/g, " ");
       await desktop.selectDisplay();
-      const window = await desktop.activeWindow();
+      const window = await desktop.lastWindow();
       desktop
         .prepare(window, builtIn(request), signal)
         .then(() => {

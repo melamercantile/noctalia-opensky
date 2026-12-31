@@ -30,6 +30,15 @@ local function finish(text, problem)
   end
 end
 
+-- The program is gone.
+local function ended()
+  local problem = if bridge.address then "error.ended" else "error.start"
+  bridge = nil
+  if common.busy() then
+    finish(noctalia.tr(problem), true)
+  end
+end
+
 -- One message at a time, so that they stay in order.
 local function flush(to)
   if to.sending or not to.address or #to.queue == 0 then
@@ -42,8 +51,14 @@ local function flush(to)
     method = "POST",
     headers = { "Authorization: Bearer " .. to.key },
     body = noctalia.json.encode(message),
-  }, function()
+  }, function(response)
     to.sending = false
+    if not response.ok then
+      if to == bridge then
+        ended()
+      end
+      return
+    end
     -- Opensky has the request, so the panel closes. A problem can be faster than this reply.
     if message.action == "ask" and noctalia.state.get("mode") == "starting" then
       setMode("working")
@@ -76,11 +91,7 @@ local function receive(event)
   elseif event.type == "error" then
     finish(event.message, true)
   elseif event.type == "closed" then
-    local problem = if bridge.address then "error.ended" else "error.start"
-    bridge = nil
-    if common.busy() then
-      finish(noctalia.tr(problem), true)
-    end
+    ended()
   end
 end
 

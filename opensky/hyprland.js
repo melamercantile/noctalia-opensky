@@ -28,6 +28,11 @@ function middleOf(x, y, width, height) {
   return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
 }
 
+const targetOf = ({ address, at, size }) => ({
+  address,
+  middle: middleOf(...at, ...size),
+});
+
 function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
   let display = {}; // the name and the number of the display of the request
 
@@ -51,9 +56,9 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
 
   // The active window, if it is on that display.
   async function activeWindow() {
-    const { address, at, size, ...window } = await read("activewindow");
-    return window.monitor === display.id && /^0x[0-9a-f]+$/i.test(address)
-      ? { address, middle: middleOf(...at, ...size) }
+    const window = await read("activewindow");
+    return window.address && window.monitor === display.id
+      ? targetOf(window)
       : null;
   }
 
@@ -80,20 +85,32 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
     }
   }
 
-  // Is this point on a window of that display, and not on the bar or on the desktop?
-  async function onWindow({ x, y }) {
-    const { id, activeWorkspace, specialWorkspace } = await monitor();
+  // The visible windows of that display, the last used one first.
+  async function windows() {
+    const { activeWorkspace, specialWorkspace } = await monitor();
     const shown = [activeWorkspace.id, specialWorkspace?.id];
-    return (await read("clients")).some(
-      ({ monitor, mapped, hidden, pinned, workspace, at, size }) =>
-        monitor === id &&
-        mapped &&
-        !hidden &&
-        (pinned || shown.includes(workspace.id)) &&
-        x >= at[0] &&
-        y >= at[1] &&
-        x < at[0] + size[0] &&
-        y < at[1] + size[1],
+    return (await read("clients"))
+      .filter(
+        ({ monitor, mapped, hidden, pinned, workspace }) =>
+          monitor === display.id &&
+          mapped &&
+          !hidden &&
+          (pinned || shown.includes(workspace.id)),
+      )
+      .sort((a, b) => a.focusHistoryID - b.focusHistoryID);
+  }
+
+  // The window for a request. The active window can be on a different display.
+  async function lastWindow() {
+    const [window] = await windows();
+    return window ? targetOf(window) : null;
+  }
+
+  // Is this point on a window, and not on the bar or on the desktop?
+  async function onWindow({ x, y }) {
+    return (await windows()).some(
+      ({ at, size }) =>
+        x >= at[0] && y >= at[1] && x < at[0] + size[0] && y < at[1] + size[1],
     );
   }
 
@@ -148,6 +165,8 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
     activeWindow,
     cursor,
     focus,
+    lastWindow,
+    movePointer,
     oneDisplay,
     panelIsGone,
     prepare,

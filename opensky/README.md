@@ -86,4 +86,6 @@ noctalia msg panel-toggle melamercantile/opensky:message
 - **Files:** The pictures of a question are in `$XDG_RUNTIME_DIR` until you answer.
 - **Connection:** `bridge.js` runs inside Opensky, without a window. The panels talk to it on `127.0.0.1` with a random
   key. It ends after 10 minutes without a request.
-- **Limits:** One request at a time. Voice, workflows and marks on the screen need the window of Opensky.
+- **Limits:** One request at a time. Opensky compares the place of a click before and after your answer, so a click on a
+  video or an animation stops with “The target changed”. Voice, workflows and marks on the screen need the window of
+  Opensky.
