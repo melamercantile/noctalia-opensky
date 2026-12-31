@@ -16,6 +16,7 @@ const { createBridge } = require("../opensky/bridge.js");
 const app =
   process.env.OPENSKY_APP ||
   path.join(path.dirname(process.execPath), "resources", "app.asar", "app");
+const { linux } = require(path.join(app, "linux.js"));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 // With this variable, Opensky uses its part for Hyprland.
 process.env.HYPRLAND_INSTANCE_SIGNATURE = "test";
@@ -45,6 +46,7 @@ function simulatedHyprland() {
     mapped: true,
     hidden: false,
     pinned: false,
+    xwayland: false,
   });
   const desktop = {
     monitors: [monitor(0, "DP-1", 1), monitor(1, "DP-2", 6)],
@@ -63,6 +65,7 @@ function simulatedHyprland() {
     captures: [], // the arguments of each screenshot
     sent: [], // the clicks, the keys and the scroll distances that arrive
     places: [], // the pointer and the active window, each time that one of them is new
+    async duringInput() {}, // for the tests, with the name of the input
     window,
   };
   desktop.receive = (input) => {
@@ -80,7 +83,6 @@ function simulatedHyprland() {
     );
     if (below) desktop.active = below.address;
   }
-  desktop.move = move;
   desktop.closePanel = () => {
     desktop.panel = false;
     move(desktop.pointer.x, desktop.pointer.y);
@@ -112,9 +114,24 @@ function simulatedHyprland() {
     };
     return JSON.stringify(answers[text]);
   };
-  desktop.exec = async (file, args) => {
+  // Opensky starts these programs, for example "wlrctl pointer click left". It starts one
+  // wtype for each letter, and gives it the letter as stdin.
+  desktop.exec = async (file, args, stdin, signal) => {
+    const { sent } = desktop;
     if (file === "hyprctl") return desktop.hyprctl(...args);
-    if (file === "wlrctl") return desktop.receive(args.slice(1).join(" "));
+    if (file === "wlrctl") {
+      desktop.receive(args.slice(1).join(" "));
+      return desktop.duringInput(args[1]);
+    }
+    if (file === "wtype") {
+      if (sent.at(-1)?.startsWith("type ")) sent.push(sent.pop() + stdin);
+      else desktop.receive("type " + stdin);
+      await desktop.duringInput(stdin);
+      // The signal ends the program, so this key has no end.
+      if (signal?.aborted) sent.push("the window repeats " + stdin);
+      return;
+    }
+    if (file !== "grim") throw Error(file + " is not installed");
     desktop.captures.push([file, ...args].join(" "));
     if (desktop.panel) desktop.captures.push("the panel is in this picture");
     const [x, y, width, height] = args[1].split(/[ ,x]/).map(Number);
@@ -152,7 +169,7 @@ async function open(
   const { sent, places } = desktop;
   const events = [];
   const models = []; // the key of each conversation
-  const state = { ended: null, afterInput() {} };
+  const state = { ended: null };
   class Model {
     constructor(key, callbacks) {
       this.callbacks = callbacks;
@@ -190,20 +207,7 @@ async function open(
     exit: (code) => (state.ended = code),
     patience: 200,
     providers: { openrouter: { env: "OPENROUTER_API_KEY", Client: () => Model } },
-    driver: {
-      typing: () => false,
-      move: async ({ x, y }) => desktop.move(x, y),
-      async click(point, button, count) {
-        desktop.receive(`${button} click ${count}`);
-        state.afterInput();
-      },
-      // Opensky sends each letter alone.
-      async type(letter) {
-        if (sent.at(-1)?.startsWith("type ")) sent.push(sent.pop() + letter);
-        else desktop.receive("type " + letter);
-        state.afterInput();
-      },
-    },
+    driver: linux(process.env, desktop.exec),
     ...options,
   });
   t.after(() => {
@@ -252,7 +256,7 @@ test("a click waits for a person, and Allow sends it", async (t) => {
   assert.deepEqual(sent, []);
   await answer(question, true);
   assert.equal((await next("done")).text, "Finished: save it");
-  assert.deepEqual(sent, ["left click 1"]);
+  assert.deepEqual(sent, ["click left"]);
   assert.deepEqual(places, [{ x: 2880, y: 324, window: "0xb" }]);
 });
 
@@ -308,20 +312,20 @@ test("two clicks have two pictures", async (t) => {
   assert.equal(new Set(question.steps.map((step) => step.picture)).size, 2);
   await answer(question, true);
   await next("done");
-  assert.deepEqual(sent, ["left click 1", "left click 1"]);
+  assert.deepEqual(sent, ["click left", "click left"]);
 });
 
 test("it asks again if the first click changes the target of the second one", async (t) => {
-  const { desktop, sent, state, next, ask, answer } = await open(t);
-  state.afterInput = () => (desktop.picture = "a menu");
+  const { desktop, sent, next, ask, answer } = await open(t);
+  desktop.duringInput = async () => (desktop.picture = "a menu");
   await ask("save both");
   await answer(await next("question"), true);
   const again = await next("question");
-  assert.deepEqual(sent, ["left click 1"]);
+  assert.deepEqual(sent, ["click left"]);
   assert.equal(again.steps.length, 1);
   await answer(again, false);
   assert.match((await next("error")).message, /cancelled/i);
-  assert.deepEqual(sent, ["left click 1"]);
+  assert.deepEqual(sent, ["click left"]);
 });
 
 test("after Allow, it types into the window that was active before", async (t) => {
@@ -369,13 +373,22 @@ test("if the active window is on a different display, it uses the last window he
 });
 
 test("it stops typing if the person opens the panel", async (t) => {
-  const { desktop, sent, state, next, ask, answer } = await open(t);
+  const { desktop, sent, next, ask, answer } = await open(t);
   await ask("write hello");
   const question = await next("question");
-  state.afterInput = () => (desktop.panel = true);
+  desktop.duringInput = async () => (desktop.panel = true);
   await answer(question, true);
   assert.match((await next("error")).message, /changed/);
   assert.deepEqual(sent, ["type h"]);
+});
+
+test("Stop does not end wtype in the middle of a key", async (t) => {
+  const { desktop, sent, next, send, ask, answer } = await open(t);
+  desktop.duringInput = async (letter) => letter === "e" && send({ action: "stop" });
+  await ask("write hello");
+  await answer(await next("question"), true);
+  assert.match((await next("error")).message, /cancelled/i);
+  assert.deepEqual(sent, ["type he"]);
 });
 
 test("without an active window, the pointer goes back before a click", async (t) => {
@@ -387,7 +400,7 @@ test("without an active window, the pointer goes back before a click", async (t)
   desktop.pointer = { x: 2880, y: 324 }; // the button Allow is above the target
   await answer(question, true);
   await next("done");
-  assert.deepEqual(sent, ["left click 1"]);
+  assert.deepEqual(sent, ["click left"]);
 });
 
 test("it does not click if the target looks different", async (t) => {
@@ -485,7 +498,7 @@ test("a click command never moves the pointer", async (t) => {
   const { sent, places, next, ask } = await open(t, noAI);
   await ask("click");
   await next("done");
-  assert.deepEqual(sent, ["left click 1"]);
+  assert.deepEqual(sent, ["click left"]);
   assert.deepEqual(places, [{ x: 2000, y: 10, window: "0xb" }]);
 });
 
@@ -530,7 +543,7 @@ test("a second request does not disturb the first one", async (t) => {
   assert.match((await next("error")).message, /still works/);
   await answer(question, true);
   assert.equal((await next("done")).text, "Finished: save it");
-  assert.deepEqual(sent, ["left click 1"]);
+  assert.deepEqual(sent, ["click left"]);
 });
 
 test("a request after the first one continues the conversation", async (t) => {
@@ -540,7 +553,7 @@ test("a request after the first one continues the conversation", async (t) => {
     await answer(await next("question"), true);
     await next("done");
   }
-  assert.deepEqual(sent, ["left click 1", "type hello"]);
+  assert.deepEqual(sent, ["click left", "type hello"]);
   assert.equal(models.length, 1);
 });
 

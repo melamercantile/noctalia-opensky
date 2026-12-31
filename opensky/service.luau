@@ -139,7 +139,7 @@ local function start()
   end)
 end
 
-noctalia.state.watch("send", function(message)
+local function handle(message)
   if message.action == "ask" then
     marks, stopped = {}, false
     noctalia.state.set("status", "")
@@ -152,7 +152,16 @@ noctalia.state.watch("send", function(message)
   end
   table.insert(bridge.queue, message)
   flush(bridge)
-end)
+end
+
+noctalia.state.watch("send", handle)
+
+-- For a shortcut: noctalia msg plugin melamercantile/opensky:link all stop
+function onIpc(event)
+  if event == "stop" then
+    handle({ action = "stop" })
+  end
+end
 
 -- Without this function, a change of the settings starts the service again, also during a
 -- request. The next request uses the new settings.

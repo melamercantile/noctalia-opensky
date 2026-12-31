@@ -1,5 +1,5 @@
-// Corrects two faults of opensky-cli (seen in 0.9.17 to 0.9.22) on Hyprland. Both corrections
-// also fit a version without the fault. When Opensky does the same, delete
+// Corrects three faults of opensky-cli (seen in 0.9.17 to 0.9.22) on Hyprland. The corrections
+// also fit a version without the faults. When Opensky does the same, delete
 // this file, and the lines with `createRunner` and `corrected` in bridge.js.
 "use strict";
 
@@ -17,7 +17,17 @@ function corrected(createRunner, run) {
       for (let left = Math.abs(dy); left > 0; left -= STEP)
         await run("wlrctl", ["pointer", "scroll", distance, "0"]);
     }
-    const runner = createRunner({ ...options, driver: { ...driver, scroll } });
+
+    // Opensky types each letter with its own wtype, and Stop ends the one that runs. In the
+    // middle of a key, the window then repeats this key again and again. Without the signal,
+    // wtype finishes its letter, and Stop has its effect before the next one.
+    const type = (letter, signal, target, check) =>
+      driver.type(letter, undefined, target, async () => {
+        await check?.();
+        signal?.throwIfAborted();
+      });
+
+    const runner = createRunner({ ...options, driver: { ...driver, scroll, type } });
 
     // Before a click, Opensky compares the target with its picture from before the
     // question. It does that when the pointer is already there. But then many buttons have a

@@ -38,22 +38,24 @@ Enable the plugin, and add the widget **Opensky** to your bar in the settings of
 - If the AI wants to click or type, the second panel shows every step, and a picture with a cross for each click.
   **Allow** sends the steps. **Refuse**, **Stop**, or no answer within 24 seconds sends nothing.
 - The answer opens in the second panel and closes by itself. A left click on the icon shows it again.
-- **To stop a request**, move the mouse while the AI thinks, or do a **right click** on the icon. So leave the mouse
-  where it is while Opensky works.
+- **To stop a request**, move the mouse, do a **right click** on the icon, or use a shortcut. So leave the mouse where it
+  is while Opensky works.
 
 Opensky understands [commands](https://github.com/saadkamal/opensky/blob/main/docs/commands.md) such as `scroll down` or
 `open files` without an AI. For all other requests, choose an AI in the settings of the plugin.
 
-This command opens the panel, for example for a shortcut:
+These commands open the panel and stop a request:
 
 ```sh
 noctalia msg panel-toggle melamercantile/opensky:panel
+noctalia msg plugin melamercantile/opensky:link all stop
 ```
 
-In `hyprland.lua`:
+For example, as shortcuts in `hyprland.lua`:
 
 ```lua
 hl.bind("SUPER + O", hl.dsp.exec_cmd("noctalia msg panel-toggle melamercantile/opensky:panel"))
+hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("noctalia msg plugin melamercantile/opensky:link all stop"))
 ```
 
 The second panel opens by itself. If you closed it during a question, a left click on the icon or this command opens it
