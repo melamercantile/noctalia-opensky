@@ -1,5 +1,6 @@
 // Corrects two faults of opensky-cli (seen in 0.9.17 to 0.9.22) on Hyprland. Both corrections
-// also fit a version without the fault. When Opensky does the same, delete this file.
+// also fit a version without the fault. When Opensky does the same, delete
+// this file, and the lines with `createRunner` and `corrected` in bridge.js.
 "use strict";
 
 // One step of a mouse wheel is 100 for Opensky, and 15 in Wayland.
