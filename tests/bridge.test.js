@@ -541,6 +541,14 @@ test("the real program starts, and it ends after quit", async () => {
   assert.deepEqual(await once(program, "close"), [0, null]);
 });
 
+test("catalog.toml has the data of plugin.toml", () => {
+  const lines = (...file) =>
+    fs.readFileSync(path.join(__dirname, "..", ...file), "utf8").split("\n");
+  const manifest = lines("opensky", "plugin.toml");
+  for (const line of lines("catalog.toml").filter((text) => text.includes(" = ")))
+    assert.ok(manifest.includes(line), line);
+});
+
 test("the program ends when nobody uses it", async (t) => {
   const { state } = await open(t, { idleMs: 60 });
   await sleep(200);

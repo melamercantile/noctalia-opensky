@@ -1,0 +1,67 @@
+name: Test
+
+# The weekly run finds a new release of Opensky that does not fit the plugin. Then GitHub sends
+# a message to the person who changed the line "cron" last.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  opensky:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download the newest Opensky
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: saadkamal/opensky
+        run: |
+          name=$(gh release view --json assets --jq '.assets[].name | select(endswith("linux-x64.tar.gz"))')
+          digest=$(gh release view --json assets --jq ".assets[] | select(.name == \"$name\") | .digest")
+          gh release download --pattern "$name" --output /tmp/opensky.tar.gz
+          echo "${digest#sha256:}  /tmp/opensky.tar.gz" | sha256sum --check
+          mkdir /tmp/opensky
+          tar -xzf /tmp/opensky.tar.gz -C /tmp/opensky --strip-components=1
+          echo "Opensky: $name"
+      - name: Test the plugin with it
+        run: ELECTRON_RUN_AS_NODE=1 /tmp/opensky/opensky tests/bridge.test.js
+
+  # Without a commit, GitHub stops the weekly run of a public repository after 60 days. This
+  # request starts the 60 days again.
+  keep-active:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  lint:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 10
+    steps:
+      - run: pacman -Syu --noconfirm --needed git noctalia
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: noctalia plugins lint ./opensky
+
+  # The rules of the community repository
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: noctalia-dev/official-plugins/.github/actions/validate-plugins@03ec8f1f6d9573f82205da4093833fb4cba6510e # main
+        with:
+          profile: community
+          root: ${{ github.workspace }}

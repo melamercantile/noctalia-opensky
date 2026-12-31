@@ -1,0 +1,12 @@
+# Noctalia reads this list. Each line is the same as in opensky/plugin.toml.
+[[plugin]]
+id = "melamercantile/opensky"
+name = "Opensky"
+version = "0.1.0"
+author = "melamercantile"
+license = "MIT"
+icon = "send"
+description = "Ask the desktop agent Opensky from the bar. A panel asks you before the AI clicks or types."
+plugin_api = 47
+tags = ["ai", "hyprland"]
+dependencies = ["opensky", "hyprctl", "grim", "wlrctl", "wtype"]

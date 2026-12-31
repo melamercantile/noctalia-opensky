@@ -1,0 +1,88 @@
+# Opensky
+
+Ask the desktop agent [Opensky](https://github.com/saadkamal/opensky) from the bar, without its floating window. You
+type a request in a panel, and a second panel asks you before the AI clicks or types.
+
+## Plugin
+
+| Field | Value |
+| --- | --- |
+| ID | `melamercantile/opensky` |
+| Entries | Bar widget: `bar`; panels: `panel`, `message`; service: `link` |
+
+## Requirements
+
+- Noctalia 5.8.0 or later.
+- Hyprland 0.55 or later with a Lua configuration (`hyprland.lua`). Opensky moves the pointer with it. Other
+  compositors do not work.
+- `opensky` 0.9.17 or later. Its window does not have to be open: the plugin starts the command-line program that every
+  copy of Opensky contains.
+- `hyprctl` (a part of Hyprland), `grim`, `wlrctl` and `wtype` on `PATH`. Opensky takes pictures, clicks, scrolls and
+  types with them.
+
+The setting **Program** tells the plugin how to start Opensky:
+
+| Your copy of Opensky | Program |
+| --- | --- |
+| AUR package `opensky-bin` | `opensky` (the default) |
+| AUR package `opensky` | `electron` |
+| `.tar.gz` | The full path of the file `opensky` in the unpacked folder |
+| AppImage | The full path of the AppImage. If that does not start, unpack it with `--appimage-extract`, and use the full path of `squashfs-root/opensky`. |
+
+## Usage
+
+Enable the plugin, and add the widget **Opensky** to your bar in the settings of Noctalia.
+
+- **Left click** on the icon opens the panel. Type a request and press Enter. The panel closes, and Opensky works on the
+  display where the panel was.
+- If the AI wants to click or type, the second panel shows every step, and a picture with a cross for each click.
+  **Allow** sends the steps. **Refuse**, **Stop**, or no answer within 24 seconds sends nothing.
+- The answer opens in the second panel and closes by itself. A left click on the icon shows it again.
+- **Right click** on the icon stops a request.
+
+Opensky understands [commands](https://github.com/saadkamal/opensky/blob/main/docs/commands.md) such as `scroll down` or
+`open files` without an AI. For all other requests, choose an AI in the settings of the plugin.
+
+This command opens the panel, for example for a shortcut:
+
+```sh
+noctalia msg panel-toggle melamercantile/opensky:panel
+```
+
+In `hyprland.lua`:
+
+```lua
+hl.bind("SUPER + O", hl.dsp.exec_cmd("noctalia msg panel-toggle melamercantile/opensky:panel"))
+```
+
+The second panel opens by itself. If you closed it during a question, a left click on the icon or this command opens it
+again:
+
+```sh
+noctalia msg panel-toggle melamercantile/opensky:message
+```
+
+## Settings
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `program` | `file` | `opensky` | The command or the file that starts Opensky. |
+| `provider` | `select` | `none` | The AI: `none`, `openrouter`, `ollama`, `chatgpt`, `vercel` or `custom`. For `chatgpt`, run `codex login` first. |
+| `model` | `string` | empty | The model. Empty means the default model that Opensky has for the service. A `custom` service always needs one. |
+| `api_key` | `string` (secret) | empty | The key for `openrouter`, `vercel` or `custom`. |
+| `address` | `string` | empty | The address of a `custom` service that is compatible with OpenAI. |
+
+## Notes
+
+- **Approval:** Opensky itself decides what needs your approval: each click, all typing, and each key that can change
+  something. It does **not** ask before it scrolls, moves the pointer, opens a program, or presses Tab, Escape, an arrow
+  key, Home, End, Page Up, Page Down, or Ctrl with L, F, T, A, =, - or a digit. A command that you type yourself, such as
+  `click`, runs at once.
+- **Privacy:** Your request and pictures of the display go to the AI that you choose. Only the display where you asked is
+  in the pictures, and never a panel of Noctalia. With `none`, no AI gets anything.
+- **API key:** Noctalia keeps it as plain text in its settings file. The plugin never writes it to a log, a file or a
+  command line, and the programs that Opensky opens do not get it.
+- **Files:** The pictures of a question are in `$XDG_RUNTIME_DIR` until you answer.
+- **Connection:** `bridge.js` runs inside Opensky, without a window. The panels talk to it on `127.0.0.1` with a random
+  key. It ends after 10 minutes without a request.
+- **Limits:** One request at a time. Voice, workflows and marks on the screen need the window of Opensky.
