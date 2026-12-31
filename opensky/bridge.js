@@ -8,9 +8,11 @@
 
 const { randomBytes } = require("node:crypto");
 const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { PassThrough } = require("node:stream");
+const { createDesktop } = require("./hyprland.js");
 
 // The time limit of Opensky for a question. No answer means no.
 const ANSWER_MS = 24_000;
@@ -30,13 +32,23 @@ function createBridge({
   exit = process.exit,
   answerMs = ANSWER_MS,
   idleMs = IDLE_MS,
+  pictures = process.env.XDG_RUNTIME_DIR,
+  hyprctl,
+  exec,
   ...deps
 }) {
-  const { main } = require(path.join(app, "headless", "cli"));
-  const { describe } = require(path.join(app, "headless", "approve"));
+  const opensky = (...file) => require(path.join(app, ...file));
+  const { main } = opensky("headless", "cli");
+  const { describe } = opensky("headless", "approve");
+  const { createScreen, run } = opensky("headless", "capture");
+  const { LocalCommands } = opensky("commands");
+
+  const desktop = createDesktop({ hyprctl });
   const requests = new PassThrough();
   const signals = new EventEmitter();
   const key = randomBytes(24).toString("base64url");
+  let screen;
+  let before = null; // the active window when the panel opened
   let question = null;
   let started = false;
   let idle = null;
@@ -53,29 +65,84 @@ function createBridge({
   };
   const emit = (event) => output.write(JSON.stringify(event) + "\n");
 
-  // opensky-cli asks before each click and before it types. Its own prompt needs a
-  // terminal. Here a person answers in the panel.
-  function approve(steps, signal) {
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) return reject(Error("Cancelled"));
-      const id = randomBytes(8).toString("hex");
+  // "Click" and "double click" mean the place of the pointer, so it must not move before
+  // them. If a later version of Opensky cannot tell this, the pointer never moves.
+  function isClick(text) {
+    try {
+      return /click/.test(new LocalCommands().peek(text)?.action ?? "");
+    } catch {
+      return true;
+    }
+  }
+
+  // The place of the first click. It is always in the middle of the picture.
+  async function picture(steps, id) {
+    const step = steps.find(
+      ({ action, x }) => x != null && action.includes("click"),
+    );
+    if (!step || !pictures) return "";
+    const { width, height } = await screen.bounds();
+    const w = 2 * Math.min(step.x, 1000 - step.x, (200 * 1000) / width);
+    const h = 2 * Math.min(step.y, 1000 - step.y, (80 * 1000) / height);
+    const image = await screen.crop({
+      x: step.x - w / 2,
+      y: step.y - h / 2,
+      w,
+      h,
+    });
+    const file = path.join(pictures, `noctalia-opensky-${id}.png`);
+    fs.writeFileSync(file, Buffer.from(image.split(",")[1], "base64"), {
+      mode: 0o600,
+    });
+    return file;
+  }
+
+  // Resolves to the reason why the steps must not run, or to null.
+  function answerTo(event, signal) {
+    return new Promise((resolve) => {
+      if (signal?.aborted) return resolve("Cancelled");
       const finish = (problem) => {
         question = null;
         clearTimeout(timer);
         signal?.removeEventListener("abort", stopped);
-        emit({ type: "answered", id });
-        if (problem) reject(Error(problem));
-        else resolve();
+        resolve(problem);
       };
       const stopped = () => finish("Cancelled");
       const timer = setTimeout(
-        () => finish("Action cancelled. Nobody answered in time."),
+        finish,
         answerMs,
+        "Action cancelled. Nobody answered in time.",
       );
       signal?.addEventListener("abort", stopped, { once: true });
-      question = { id, finish };
-      emit({ type: "question", id, steps: steps.map(describe), ms: answerMs });
+      question = { id: event.id, finish };
+      emit({ type: "question", ...event, ms: answerMs });
     });
+  }
+
+  // opensky-cli asks before each click and before it types. Its own prompt needs a
+  // terminal. Here a person answers in the panel.
+  async function approve(steps, signal) {
+    const id = randomBytes(8).toString("hex");
+    const window = await desktop.activeWindow();
+    const place = await desktop.cursor();
+    const image = await picture(steps, id).catch(() => "");
+    const problem = await answerTo(
+      { id, steps: steps.map(describe), picture: image },
+      signal,
+    );
+    if (image) fs.rmSync(image, { force: true });
+
+    // After Allow, the desktop must be as it was before the question. If the window is
+    // active before the panel closes, it stays active. In all other cases, the person
+    // possibly uses a different window now, and that one keeps the keyboard.
+    const active = problem ? await desktop.activeWindow() : window;
+    const point = problem ? await desktop.cursor() : place;
+    if (active && !problem) await desktop.focus(active, point);
+    emit({ type: "answered", id });
+    await desktop.panelIsGone();
+    if (active && (await desktop.activeWindow()) !== active)
+      await desktop.focus(active, point);
+    if (problem) throw Error(problem);
   }
 
   const actions = {
@@ -103,14 +170,23 @@ function createBridge({
         // The answer comes from the panel. Thus the typed text cannot go into
         // the terminal that asked, because there is no terminal.
         remote: async () => true,
+        createScreen: () =>
+          (screen = createScreen({ exec: desktop.oneDisplay(exec ?? run) })),
         ...deps,
       }).then(end, (error) => {
         emit({ type: "error", message: error.message });
         end(1);
       });
     },
-    ask({ text }) {
-      requests.write(String(text).replace(/\s*[\r\n]+\s*/g, " ") + "\n");
+    // The panel opened on this display.
+    async open({ display }) {
+      desktop.use(display);
+      before = await desktop.activeWindow();
+    },
+    async ask({ text }) {
+      const request = String(text).replace(/\s*[\r\n]+\s*/g, " ");
+      await desktop.giveBack(before, { movePointer: !isClick(request) });
+      requests.write(request + "\n");
     },
     answer({ id, allow }) {
       if (question?.id === id)
@@ -144,8 +220,13 @@ function createBridge({
     }
     if (!Object.hasOwn(actions, message?.action)) return reply(400);
     stayOpen();
-    reply(204);
-    actions[message.action](message);
+    try {
+      await actions[message.action](message);
+      reply(204);
+    } catch (error) {
+      emit({ type: "error", message: error.message });
+      reply(500);
+    }
   });
 
   function end(code) {
