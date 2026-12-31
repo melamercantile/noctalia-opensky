@@ -9,6 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { isDeepStrictEqual } = require("node:util");
 const zlib = require("node:zlib");
 const { createBridge } = require("../opensky/bridge.js");
 
@@ -61,12 +62,13 @@ function simulatedHyprland() {
     picture: "same",
     captures: [], // the arguments of each screenshot
     sent: [], // the clicks, the keys and the scroll distances that arrive
-    places: [], // the pointer and the active window at each of them
+    places: [], // the pointer and the active window, each time that one of them is new
     window,
   };
   desktop.receive = (input) => {
     desktop.sent.push(input);
-    desktop.places.push({ ...desktop.pointer, window: desktop.active });
+    const place = { ...desktop.pointer, window: desktop.active };
+    if (!isDeepStrictEqual(place, desktop.places.at(-1))) desktop.places.push(place);
   };
   // With follow_mouse = 1, the window below the pointer gets the keyboard. The last window
   // of the list is the highest one.
@@ -450,7 +452,7 @@ test("a scroll from the bar goes to the active window", async (t) => {
   const { events, sent, places, next, ask } = await open(t, noAI);
   await ask("scroll down");
   await next("done");
-  assert.deepEqual(sent, ["scroll 90 0"]); // six steps of a mouse wheel
+  assert.deepEqual(sent, Array(6).fill("scroll 15 0")); // six steps of a mouse wheel
   assert.deepEqual(places, [{ x: 3180, y: 560, window: "0xb" }]);
   assert.ok(!events.some((event) => event.type === "question"));
 });
@@ -509,7 +511,7 @@ test("Stop works before the request is at Opensky, and the next request works", 
   assert.deepEqual(sent, []);
   await ask("scroll down");
   await next("done");
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 6);
   assert.equal(state.ended, null);
 });
 
