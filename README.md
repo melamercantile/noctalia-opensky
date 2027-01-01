@@ -24,8 +24,17 @@ The plugin contains no code of Opensky and changes nothing in it. It uses the do
 | `service.luau` | Starts `bridge.js` and turns its events into the state of the panels |
 | `bridge.js` | Runs `opensky-cli`, and lets a person answer its questions in a panel instead of a terminal |
 | `hyprland.js` | Gives Opensky one display, and gives the keyboard back to the window below the panel |
+| `extras.js` | Screenshots, recordings and the instructions of the person |
+| `voice.js` | Records the microphone, and gives the sound to the speech program of Opensky |
 | `corrections.js` | Corrects five faults of `opensky-cli` on Hyprland, until Opensky does it itself |
 | `picture.js` | Draws the picture for each click in a question |
+
+### Which functions belong here
+
+`opensky-cli` changes rarely, but the code of the window of Opensky changes with nearly each release. So a function is in
+the plugin only if it needs the command-line program, the speech program or a program of the system. All other functions
+stay in the window of Opensky, and a button in the panel opens it. If `opensky-cli` gets a function of `extras.js` or
+`voice.js`, remove it from the plugin.
 
 ## Test
 

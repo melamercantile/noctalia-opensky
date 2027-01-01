@@ -1,7 +1,7 @@
 # Opensky
 
 Ask the desktop agent [Opensky](https://github.com/saadkamal/opensky) from the bar, without its floating window. You
-type a request in a panel, and a second panel asks you before the AI clicks or types.
+type or say a request in a panel, and a second panel asks you before the AI clicks or types.
 
 ## Plugin
 
@@ -20,7 +20,15 @@ type a request in a panel, and a second panel asks you before the AI clicks or t
 - `hyprctl` (a part of Hyprland), `grim`, `wlrctl` and `wtype` on `PATH`. Opensky takes pictures, clicks, scrolls and
   types with them.
 
-To install them:
+For more functions, these are optional. Without them, the panel tells you what is missing:
+
+| Function | Needs |
+| --- | --- |
+| Voice | `pw-record` (a part of PipeWire), and a copy of Opensky with its speech program: `opensky-bin`, the AppImage or the `.tar.gz`, from version 0.9.21 on |
+| Screenshots | `wl-copy` (package `wl-clipboard`) |
+| Recordings | `wf-recorder` |
+
+To install the necessary programs:
 
 | System | Commands |
 | --- | --- |
@@ -54,6 +62,28 @@ Enable the plugin, and add the widget **Opensky** to your bar in the settings of
 - **To stop a request**, move the mouse, do a **right click** on the icon, or use a shortcut. So leave the mouse where it
   is while Opensky works.
 
+### Voice
+
+Click the **microphone** in the panel, or use a shortcut, and speak. Opensky starts when you are quiet for 1.2 seconds, or
+when you click **Done speaking**. The speech program of Opensky turns the sound into text on your computer, and the sound
+goes nowhere else. The text is then a request like a typed one, so a wrong word can also start a wrong command.
+
+On Linux, Opensky contains a small speech model. In a test with computer voices, it heard 15 of 16 short English requests
+correctly, but only 8 of 14 Italian ones. Longer sentences work better than single words.
+
+### Screenshots and recordings
+
+`screenshot` copies the display to the clipboard. `record 5` records it for 5 seconds (1 to 15) without sound, into your
+folder for videos. The AI can do both too, and asks you before a recording.
+
+### The window of Opensky
+
+The **window** button in the panel opens Opensky itself, for what this plugin does not have: workflows, live conversation,
+marks on the screen, more AI services, “Hey Opensky” and approval by voice. It has its own settings. On Hyprland, it works
+only with one active display. The button gives Hyprland rules for this window until the next reload, and changes no file.
+
+### Commands
+
 Opensky understands [commands](https://github.com/saadkamal/opensky/blob/main/docs/commands.md) such as `scroll down` or
 `open files` without an AI. For all other requests, choose an AI in the settings of the plugin.
 
@@ -75,10 +105,11 @@ cover the longest possible answer of the model, even if the real answer costs mu
 
 ### Shortcuts
 
-These commands open the panel and stop a request:
+These commands open the panel, start to listen, and stop a request:
 
 ```sh
 noctalia msg panel-toggle melamercantile/opensky:panel
+noctalia msg plugin melamercantile/opensky:link all voice
 noctalia msg plugin melamercantile/opensky:link all stop
 ```
 
@@ -86,6 +117,7 @@ For example, as shortcuts in `hyprland.lua`:
 
 ```lua
 hl.bind("SUPER + O", hl.dsp.exec_cmd("noctalia msg panel-toggle melamercantile/opensky:panel"))
+hl.bind("SUPER + CTRL + O", hl.dsp.exec_cmd("noctalia msg plugin melamercantile/opensky:link all voice"))
 hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("noctalia msg plugin melamercantile/opensky:link all stop"))
 ```
 
@@ -105,6 +137,10 @@ noctalia msg panel-toggle melamercantile/opensky:message
 | `model` | `string` | empty | The model. Empty means the default model that Opensky has for the service. A `custom` service always needs one. |
 | `api_key` | `string` (secret) | empty | The key for `openrouter`, `vercel` or `custom`. If it is empty, `OPENROUTER_API_KEY` or `AI_GATEWAY_API_KEY` from your environment is used for that service. |
 | `address` | `string` | empty | The address of a `custom` service that is compatible with OpenAI. |
+| `ask_first` | `bool` | on | The question before clicks, typing and recordings. If it is off, the AI also sends, buys and deletes without a question. |
+| `instructions` | `string` | empty | A text that the AI gets with each request, at most 3000 characters. |
+| `language` | `string` | empty | The language that you speak, for example `en` or `it`. Empty means the language of the system. |
+| `slow` | `bool` | off | Moves the pointer slowly, so that you can follow it. |
 
 ## Notes
 
@@ -113,13 +149,11 @@ noctalia msg panel-toggle melamercantile/opensky:message
   key, Home, End, Page Up, Page Down, or Ctrl with L, F, T, A, =, - or a digit. A command that you type yourself, such as
   `click`, runs at once.
 - **Privacy:** Your request and pictures of the display go to the AI that you choose. Only the display where you asked is
-  in the pictures, and never a panel of Noctalia. With `none`, no AI gets
-  anything, even if your environment has a key such as `OPENROUTER_API_KEY`.
+  in the pictures, and never a panel of Noctalia. With `none`, no AI gets anything, even if your environment has a key such as `OPENROUTER_API_KEY`.
 - **API key:** Noctalia keeps it as plain text in its settings file. The plugin never writes it to a log, a file or a
   command line, and the programs that Opensky opens do not get it.
 - **Files:** The pictures of a question are in `$XDG_RUNTIME_DIR` until you answer.
 - **Connection:** `bridge.js` runs inside Opensky, without a window. The panels talk to it on `127.0.0.1` with a random
   key. It ends after 10 minutes without a request.
 - **Limits:** One request at a time. Opensky compares the place of a click before and after your answer, so a click on a
-  video or an animation stops with “The target changed”. Voice, workflows and marks on the screen need the window of
-  Opensky.
+  video or an animation stops with “The target changed”. The places that the AI marks are a list below the answer.

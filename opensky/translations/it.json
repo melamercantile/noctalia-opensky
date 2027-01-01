@@ -12,12 +12,24 @@
   "continues": "Opensky continua quando questo pannello si chiude.",
   "no_answer": "Senza una risposta entro {seconds} secondi, Opensky non fa nulla.",
   "mark": "{text}: {x}% da sinistra, {y}% dall’alto",
+  "speak": "Parla",
+  "listening": "Ti ascolto… Opensky inizia quando smetti di parlare.",
+  "finish": "Ho finito di parlare",
+  "recording": "Registrazione dello schermo in corso.",
+  "window": "Apri la finestra di Opensky, per i flussi di lavoro, la conversazione dal vivo e altri servizi di IA",
+  "done": {
+    "screenshot": "Lo screenshot è negli appunti.",
+    "recording": "La registrazione è in {file}"
+  },
   "error": {
     "start": "Opensky non si è avviato. Controlla “Programma” nelle impostazioni di questo plugin.",
     "ended": "Opensky si è fermato senza una risposta.",
     "hyprland": "Questo plugin richiede Hyprland. Opensky non può ancora controllare un altro compositor.",
     "provider": "Questa richiesta ha bisogno di un’IA. Scegline una nelle impostazioni di questo plugin.",
-    "key": "Questa richiesta ha bisogno di un’IA. Inserisci la tua chiave API nelle impostazioni di questo plugin."
+    "key": "Questa richiesta ha bisogno di un’IA. Inserisci la tua chiave API nelle impostazioni di questo plugin.",
+    "voice": "Questa copia di Opensky non contiene il programma per la voce. I download da Opensky 0.9.21 in poi lo contengono.",
+    "microphone": "Il microfono non funziona. Opensky ha bisogno di PipeWire con pw-record.",
+    "no_speech": "Opensky non ha sentito parole. Riprova."
   },
   "settings": {
     "program": {
@@ -47,6 +59,22 @@
     "address": {
       "label": "Indirizzo",
       "description": "L’indirizzo di un altro servizio, per esempio http://127.0.0.1:1234/v1"
+    },
+    "ask_first": {
+      "label": "Chiedi prima di cliccare e scrivere",
+      "description": "Se è disattivato, l’IA clicca, scrive, invia, compra ed elimina senza chiedere. Un clic sbagliato può costare soldi o dati."
+    },
+    "instructions": {
+      "label": "Istruzioni",
+      "description": "L’IA riceve questo testo con ogni richiesta, per esempio: Rispondi in italiano."
+    },
+    "language": {
+      "label": "Lingua della voce",
+      "description": "Il codice della lingua che parli, per esempio it o en. Lascialo vuoto per la lingua del sistema. Con auto la trova Opensky, ma con meno precisione per le richieste brevi."
+    },
+    "slow": {
+      "label": "Mouse più lento",
+      "description": "Il puntatore si muove lentamente, così puoi seguirlo."
     }
   }
 }

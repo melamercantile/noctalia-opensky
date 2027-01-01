@@ -85,13 +85,15 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
     }
   }
 
-  // The visible windows of that display, the last used one first.
+  // The visible windows of that display, the last used one first. A request is never for the
+  // window of Opensky itself.
   async function windows() {
     const { activeWorkspace, specialWorkspace } = await monitor();
     const shown = [activeWorkspace.id, specialWorkspace?.id];
     return (await read("clients"))
       .filter(
-        ({ monitor, mapped, hidden, pinned, workspace }) =>
+        ({ class: program, monitor, mapped, hidden, pinned, workspace }) =>
+          program !== "opensky" &&
           monitor === display.id &&
           mapped &&
           !hidden &&
@@ -164,6 +166,7 @@ function createDesktop({ hyprctl = run, panelMs = PANEL_MS } = {}) {
   return {
     activeWindow,
     cursor,
+    displayName: () => display.name,
     focus,
     lastWindow,
     movePointer,

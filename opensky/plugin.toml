@@ -1,6 +1,6 @@
 id = "melamercantile/opensky"
 name = "Opensky"
-version = "0.1.1"
+version = "0.2.0"
 plugin_api = 47
 author = "melamercantile"
 license = "MIT"
@@ -53,6 +53,34 @@ label_key = "settings.address.label"
 description_key = "settings.address.description"
 default = ""
 visible_when = { key = "provider", values = ["custom"] }
+
+[[setting]]
+key = "ask_first"
+type = "bool"
+label_key = "settings.ask_first.label"
+description_key = "settings.ask_first.description"
+default = true
+
+[[setting]]
+key = "instructions"
+type = "string"
+label_key = "settings.instructions.label"
+description_key = "settings.instructions.description"
+default = ""
+
+[[setting]]
+key = "language"
+type = "string"
+label_key = "settings.language.label"
+description_key = "settings.language.description"
+default = ""
+
+[[setting]]
+key = "slow"
+type = "bool"
+label_key = "settings.slow.label"
+description_key = "settings.slow.description"
+default = false
 
 [[widget]]
 id = "bar"

@@ -41,12 +41,33 @@ end
 
 local function render()
   local mode, reply = noctalia.state.get("mode"), noctalia.state.get("reply")
-  local children = { common.header("send", "primary", "Opensky", button()) }
+  local buttons = { button() }
+  if not stoppable and not common.busy() then
+    table.insert(buttons, 1, {
+      glyph = "app-window",
+      tooltip = noctalia.tr("window"),
+      onClick = function()
+        common.send({ action = "window" })
+        panel.close() -- the window needs the keyboard
+      end,
+    })
+  end
+  local children = { common.header("send", "primary", "Opensky", table.unpack(buttons)) }
   local nodes = {}
   local function tip(text)
     table.insert(nodes, ui.label({ text = text, color = "on_surface_variant" }))
   end
-  if mode == "working" then
+  if mode == "listening" then
+    tip(noctalia.tr("listening"))
+    table.insert(nodes, ui.button({
+      text = noctalia.tr("finish"),
+      onClick = function()
+        common.send({ action = "listen" })
+      end,
+    }))
+  elseif mode == "recording" then
+    tip(noctalia.tr("recording"))
+  elseif mode == "working" then
     tip(noctalia.tr("continues"))
     tip(noctalia.state.get("status"))
   elseif mode == "question" then
@@ -60,7 +81,7 @@ local function render()
     end
   end
   -- While Opensky works, there is no text field, because it does one request at a time.
-  if mode ~= "working" and mode ~= "question" then
+  if mode == "starting" or not common.busy() then
     local input = {
       key = "field" .. field,
       value = draft,
@@ -70,15 +91,27 @@ local function render()
         draft = text
       end,
       onSubmit = submit,
+      flexGrow = 1,
     }
-    table.insert(children, ui.input(input))
+    table.insert(children, ui.row({ key = "request", gap = 8 }, {
+      ui.input(input),
+      ui.button({
+        glyph = "microphone",
+        tooltip = noctalia.tr("speak"),
+        enabled = mode ~= "starting",
+        onClick = function()
+          common.send({ action = "listen" })
+        end,
+      }),
+    }))
   end
   table.insert(children, ui.scroll({ key = "text", flexGrow = 1, gap = 8 }, nodes))
   panel.render(ui.column({ gap = 10, flexGrow = 1 }, children))
 end
 
 function onOpen()
-  open, sent, stoppable = true, false, common.busy()
+  local mode = noctalia.state.get("mode")
+  open, sent, stoppable = true, mode == "listening", common.busy()
   field += 1
   noctalia.state.set("open", "panel")
   if noctalia.state.get("mode") == "answer" then
@@ -103,6 +136,8 @@ end)
 noctalia.state.watch("mode", function(mode)
   if not open then
     return
+  elseif mode == "listening" then
+    sent = true
   elseif sent and mode == "working" then
     open, draft = false, ""
     noctalia.state.set("open", nil)

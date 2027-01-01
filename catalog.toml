@@ -2,7 +2,7 @@
 [[plugin]]
 id = "melamercantile/opensky"
 name = "Opensky"
-version = "0.1.1"
+version = "0.2.0"
 author = "melamercantile"
 license = "MIT"
 icon = "send"

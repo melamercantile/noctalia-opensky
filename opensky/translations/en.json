@@ -12,12 +12,24 @@
   "continues": "Opensky continues when this panel closes.",
   "no_answer": "Without an answer in {seconds} seconds, Opensky does nothing.",
   "mark": "{text}: {x}% across, {y}% down",
+  "speak": "Speak",
+  "listening": "Listening… Opensky starts when you stop speaking.",
+  "finish": "Done speaking",
+  "recording": "Recording the screen.",
+  "window": "Open the Opensky window, for workflows, live conversation and more AI services",
+  "done": {
+    "screenshot": "The screenshot is on the clipboard.",
+    "recording": "The recording is in {file}"
+  },
   "error": {
     "start": "Opensky did not start. Look at “Program” in the settings of this plugin.",
     "ended": "Opensky stopped without an answer.",
     "hyprland": "This plugin needs Hyprland. Opensky cannot control a different compositor yet.",
     "provider": "This request needs an AI. Choose one in the settings of this plugin.",
-    "key": "This request needs an AI. Enter your API key in the settings of this plugin."
+    "key": "This request needs an AI. Enter your API key in the settings of this plugin.",
+    "voice": "This copy of Opensky has no speech program. The downloads from Opensky 0.9.21 on contain it.",
+    "microphone": "The microphone does not work. Opensky needs PipeWire with pw-record.",
+    "no_speech": "Opensky heard no speech. Try again."
   },
   "settings": {
     "program": {
@@ -47,6 +59,22 @@
     "address": {
       "label": "Address",
       "description": "The address of a different service, for example http://127.0.0.1:1234/v1"
+    },
+    "ask_first": {
+      "label": "Ask before clicks and typing",
+      "description": "If this is off, the AI clicks, types, sends, buys and deletes without a question. A wrong click can cost money or data."
+    },
+    "instructions": {
+      "label": "Instructions",
+      "description": "The AI gets this text with each request, for example: Answer in Italian."
+    },
+    "language": {
+      "label": "Voice language",
+      "description": "The code of the language that you speak, for example en or it. Leave it empty for the language of the system. With auto, Opensky finds it, but less reliably for short requests."
+    },
+    "slow": {
+      "label": "Slower mouse",
+      "description": "The pointer moves slowly, so that you can follow it."
     }
   }
 }

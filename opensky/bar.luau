@@ -6,7 +6,9 @@ local common = require("./common.luau")
 local looks = {
   idle = { "send", "on_surface" },
   starting = { "loader-2", "primary" },
+  listening = { "microphone", "primary" },
   working = { "loader-2", "primary" },
+  recording = { "video", "error" },
   question = { "hand-stop", "error" },
   answer = { "message", "primary" },
 }

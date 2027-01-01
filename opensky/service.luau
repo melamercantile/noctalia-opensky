@@ -74,6 +74,14 @@ local function receive(event)
   if event.type == "ready" then
     bridge.address, bridge.key = event.address, event.key
     flush(bridge)
+  elseif event.type == "mode" then
+    -- After Stop, the request already ended before this event.
+    if common.busy() then
+      setMode(event.mode)
+    end
+  elseif event.type == "heard" then
+    noctalia.state.set("status", "“" .. event.text .. "”")
+    setMode("working")
   elseif event.type == "status" then
     noctalia.state.set("status", event.text)
   elseif event.type == "mark" then
@@ -90,7 +98,7 @@ local function receive(event)
       setMode("working")
     end
   elseif event.type == "done" then
-    finish(event.text)
+    finish(if event.code then noctalia.tr("done." .. event.code, { file = event.file or "" }) else event.text)
   elseif event.type == "error" then
     finish(if event.code then noctalia.tr("error." .. event.code) else event.message, true)
   elseif event.type == "closed" then
@@ -106,20 +114,46 @@ local function quote(text)
   return "'" .. string.gsub(text, "'", "'\\''") .. "'"
 end
 
+local function programName()
+  local program = setting("program")
+  return if string.sub(program, 1, 1) == "~" then noctalia.expandPath(program) else program
+end
+
+-- The window of Opensky has the functions that this plugin does not have. Hyprland would put it
+-- into the layout like each other window, so it gets the rules from Opensky's own example. They
+-- are only in the memory of Hyprland.
+local RULES = [[
+hl.window_rule({ name = "opensky-bar", match = { title = "^Opensky$" }, float = true, pin = true,
+  move = { "monitor_w * 0.5 - window_w * 0.5", 40 } })
+hl.window_rule({ name = "opensky-annotations", match = { title = "^Opensky Overlay$" }, float = true,
+  no_focus = true, no_initial_focus = true, move = { 0, 0 }, size = { "monitor_w", "monitor_h" } })
+hl.window_rule({ name = "opensky-plain", match = { title = "^Opensky( Overlay)?$" },
+  border_size = 0, no_shadow = true, no_blur = true })
+]]
+local function openWindow()
+  local program = programName()
+  noctalia.runAsync({ "hyprctl", "eval", RULES }, function()
+    if not noctalia.runAsync({ program }) then
+      finish(noctalia.tr("error.start"), true)
+    end
+  end)
+end
+
 -- Starts a bridge, if none runs with the present settings.
 local function start()
-  local program, provider = setting("program"), setting("provider")
-  if string.sub(program, 1, 1) == "~" then
-    program = noctalia.expandPath(program)
-  end
+  local program, provider = programName(), setting("provider")
   local first = {
     action = "start",
     provider = if provider == "none" then "" else provider,
     model = setting("model"),
     apiKey = setting("api_key"),
     address = setting("address"),
+    instructions = setting("instructions"),
+    language = setting("language"),
+    slow = noctalia.getConfig("slow"),
+    ask = noctalia.getConfig("ask_first"),
   }
-  local settings = table.concat({ program, provider, first.model, first.apiKey, first.address }, "\n")
+  local settings = program .. "\n" .. noctalia.json.encode(first)
   if bridge and bridge.settings == settings then
     return
   elseif bridge then
@@ -152,14 +186,16 @@ local function start()
 end
 
 local function handle(message)
-  if message.action == "ask" then
+  if message.action == "window" then
+    return openWindow()
+  elseif message.action == "ask" or (message.action == "listen" and not common.busy()) then
     marks, stopped = {}, false
     noctalia.state.set("status", "")
     setMode("starting")
     start()
   elseif not bridge or not common.busy() then
     return
-  elseif message.action == "stop" or not message.allow then
+  elseif message.action == "stop" or (message.action == "answer" and not message.allow) then
     stopped = true
   end
   table.insert(bridge.queue, message)
@@ -168,10 +204,18 @@ end
 
 noctalia.state.watch("send", handle)
 
--- For a shortcut: noctalia msg plugin melamercantile/opensky:link all stop
+-- For shortcuts: noctalia msg plugin melamercantile/opensky:link all stop (or voice)
 function onIpc(event)
   if event == "stop" then
     handle({ action = "stop" })
+  elseif event == "voice" then
+    local mode = noctalia.state.get("mode")
+    if mode == "listening" or not common.busy() then
+      if noctalia.state.get("open") ~= "panel" then
+        noctalia.togglePanel(common.id .. ":panel")
+      end
+      handle({ action = "listen" })
+    end
   end
 end
 

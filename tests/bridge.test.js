@@ -4,7 +4,7 @@
 
 const assert = require("node:assert/strict");
 const { execFile } = require("node:child_process");
-const { once } = require("node:events");
+const { EventEmitter, once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -12,6 +12,7 @@ const test = require("node:test");
 const { isDeepStrictEqual } = require("node:util");
 const zlib = require("node:zlib");
 const { createBridge } = require("../opensky/bridge.js");
+const { systemLanguage } = require("../opensky/voice.js");
 
 const app =
   process.env.OPENSKY_APP ||
@@ -153,6 +154,11 @@ function simulatedHyprland() {
 
 // What the simulated AI does for each request.
 const plans = {
+  "copy the corner": [
+    { action: "click", x: 500, y: 300 },
+    { action: "copy_region", x: 0, y: 0, w: 500, h: 500 },
+  ],
+  "film it": [{ action: "record", seconds: 2 }],
   "save it": [{ action: "click", x: 500, y: 300 }],
   "open the corner menu": [{ action: "click", x: 0, y: 1000 }],
   "save both": [
@@ -176,12 +182,13 @@ async function open(
     constructor(key, callbacks) {
       this.callbacks = callbacks;
       models.push(key);
+      state.preferences = callbacks.preferences;
     }
     async ask(text) {
       const { act, done, frame } = this.callbacks;
       if (text === "talk") return done("a".repeat(100_000));
       if (text === "look") await frame();
-      else await act(plans[text]);
+      else state.result = await act(plans[text]);
       done("Finished: " + text);
     }
     fail(message) {
@@ -190,8 +197,19 @@ async function open(
     interrupt() {}
     close() {}
   }
+  const helpers = []; // the programs that extras.js starts
   const bridge = createBridge({
     app,
+    extras: {
+      folder: () => folder,
+      async run(file, args, { input, seconds, signal }) {
+        helpers.push([file, ...args].join(" ").replace(folder, ""));
+        if (file === "wl-copy") state.clipboard = input.toString();
+        else if (!state.broken) fs.writeFileSync(args.at(-1), "video");
+        if (seconds) await sleep(state.seconds ?? 0);
+        signal?.throwIfAborted();
+      },
+    },
     folder,
     hyprctl: desktop.hyprctl,
     exec: desktop.exec,
@@ -246,7 +264,7 @@ async function open(
     desktop.closePanel();
   };
   const answer = ({ id }, allow) => send({ action: "answer", id, allow });
-  return { desktop, events, folder, sent, places, models, state, next, send, askOpen, ask, answer };
+  return { desktop, events, folder, helpers, sent, places, models, state, next, send, askOpen, ask, answer };
 }
 const noAI = { settings: {}, providers: undefined };
 
@@ -650,6 +668,134 @@ test("a cursor that blinks in the target does not stop a click", async (t) => {
   await next("done");
   assert.ok(crops > 2);
   assert.deepEqual(sent, ["click left"]);
+});
+
+test("the commands for a screenshot and a recording", async (t) => {
+  const { desktop, folder, helpers, models, state, next, ask } = await open(t);
+  await ask("screenshot");
+  assert.equal((await next("done")).code, "screenshot");
+  assert.equal(desktop.captures.at(-1), "grim -g 1920,0 1920x1080 -t png -l 1 -");
+  assert.match(state.clipboard, /^same/);
+  await ask("record 2");
+  assert.equal((await next("mode")).mode, "recording");
+  assert.equal((await next("mode")).mode, "working");
+  const done = await next("done");
+  assert.equal(done.code, "recording");
+  assert.equal(path.dirname(done.file), folder);
+  assert.match(helpers[1], /^wf-recorder -o DP-2 .* -f \/Opensky-\d+\.webm$/);
+  await ask("scroll down");
+  assert.equal((await next("done")).code, undefined);
+  assert.deepEqual(models, []);
+});
+
+test("the AI can copy a region, and must ask before a recording", async (t) => {
+  const { helpers, sent, state, next, ask, answer } = await open(t);
+  await ask("copy the corner");
+  await answer(await next("question"), true);
+  await next("done");
+  assert.deepEqual(sent, ["click left"]);
+  assert.match(state.result, /Screenshot copied/);
+  await ask("film it");
+  const question = await next("question");
+  assert.equal(question.steps[0].text, "record the screen for 2 s");
+  await answer(question, false);
+  await next("error");
+  assert.deepEqual(helpers, ["wl-copy --type image/png"]);
+  await ask("film it");
+  await answer(await next("question"), true);
+  await next("done");
+  assert.match(state.result, /^Saved Opensky-\d+\.webm$/);
+});
+
+test("a recording that fails or stops leaves no file", async (t) => {
+  const { folder, state, next, ask, send } = await open(t);
+  state.broken = true;
+  await ask("record 2");
+  assert.match((await next("error")).message, /no recording/);
+  Object.assign(state, { broken: false, seconds: 200 });
+  await ask("record 2");
+  await next("mode");
+  await send({ action: "stop" });
+  assert.equal((await next("error")).message, "Cancelled");
+  await sleep(300);
+  assert.deepEqual(fs.readdirSync(folder), []);
+});
+
+test("the instructions go to the AI", async (t) => {
+  const settings = { provider: "openrouter", apiKey: "k", instructions: "Answer in Italian." };
+  const { state, next, ask } = await open(t, { settings });
+  await ask("look");
+  await next("done");
+  assert.match(state.preferences, /Answer in Italian\.$/);
+});
+
+test("without questions, the click comes immediately", async (t) => {
+  const settings = { provider: "openrouter", apiKey: "k", ask: false };
+  const { events, sent, next, ask } = await open(t, { settings });
+  await ask("save it");
+  await next("done");
+  assert.deepEqual(sent, ["click left"]);
+  assert.ok(!events.some((event) => event.type === "question"));
+});
+
+// A microphone with a quiet room, 0.6 seconds of a loud tone, and a quiet room again.
+function simulatedMicrophone(loud = 4000) {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  let block = 0;
+  const timer = setInterval(() => {
+    const level = block > 20 && block < 50 ? loud : 20;
+    const sound = Buffer.alloc(640);
+    for (let i = 0; i < 320; i++) sound.writeInt16LE(Math.round(Math.sin(i / 3) * level), i * 2);
+    block++;
+    child.stdout.emit("data", sound);
+  }, 1);
+  child.kill = () => clearInterval(timer);
+  return child;
+}
+const speech = path.join(app, "..", "..", "whisper");
+const noSpeech = fs.existsSync(speech) ? false : "this package has no speech program";
+
+test("the speech program of Opensky hears no words in a tone", { skip: noSpeech }, async (t) => {
+  const { events, next, send } = await open(t, { speech, microphone: simulatedMicrophone });
+  await send({ action: "listen" });
+  assert.equal((await next("mode")).mode, "listening");
+  for (const end = Date.now() + 20_000; Date.now() < end; await sleep(50))
+    if (events.some(({ type }) => type === "error" || type === "heard")) break;
+  assert.equal(events.find(({ type }) => type === "error")?.code, "no_speech");
+});
+
+test("Stop ends the microphone, and a quiet room is no request", { skip: noSpeech }, async (t) => {
+  const { next, send } = await open(t, { speech, microphone: () => simulatedMicrophone(20) });
+  await send({ action: "listen" });
+  await next("mode");
+  await send({ action: "stop" });
+  assert.equal((await next("error")).message, "Cancelled");
+  await send({ action: "listen" });
+  await next("mode");
+  assert.equal((await next("error")).code, "no_speech");
+});
+
+test("the voice language is the one of the system", () => {
+  assert.equal(systemLanguage({ LANG: "it_IT.UTF-8" }), "it");
+  assert.equal(systemLanguage({ LANG: "it_IT.UTF-8", LC_ALL: "en_US.UTF-8" }), "en");
+  assert.equal(systemLanguage({ LANG: "C.UTF-8" }), "auto");
+  assert.equal(systemLanguage({}), "auto");
+});
+
+test("a request is not for the window of Opensky", async (t) => {
+  const { desktop, places, next, ask } = await open(t);
+  desktop.windows.push({ ...desktop.window("0xd", 1, 6, 2600, 400), class: "opensky" });
+  desktop.active = "0xd";
+  await ask("scroll down");
+  await next("done");
+  assert.notEqual(places[0].window, "0xd");
+});
+
+test("a package without the speech program tells it", async (t) => {
+  const { next, send } = await open(t);
+  await send({ action: "listen" });
+  assert.equal((await next("error")).code, "voice");
 });
 
 test("a long answer is cut", async (t) => {

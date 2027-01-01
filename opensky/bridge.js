@@ -13,8 +13,10 @@ const http = require("node:http");
 const path = require("node:path");
 const { PassThrough } = require("node:stream");
 const { anyPicture, corrected } = require("./corrections.js");
+const { createExtras } = require("./extras.js");
 const { createDesktop } = require("./hyprland.js");
 const { pictureOf } = require("./picture.js");
+const { createVoice } = require("./voice.js");
 
 // The time limit of Opensky for a question. No answer means no.
 const ANSWER_MS = 24_000;
@@ -43,14 +45,18 @@ function createBridge({
   panelMs,
   hyprctl,
   exec,
+  speech, // the folder of the speech program
+  microphone,
+  extras: extraOptions,
+  providers,
   ...deps
 }) {
   const opensky = (...file) => require(path.join(app, ...file));
-  const { main } = opensky("headless", "cli");
+  const cli = opensky("headless", "cli");
   const { describe } = opensky("headless", "approve");
   const { createScreen, run } = opensky("headless", "capture");
   const { createRunner } = opensky("headless", "runner");
-  const { LocalCommands } = opensky("commands");
+  const { LocalCommands, validate } = opensky("commands");
 
   const desktop = createDesktop({ hyprctl, panelMs });
   exec ??= run;
@@ -59,6 +65,11 @@ function createBridge({
   const signals = new EventEmitter();
   const key = randomBytes(24).toString("base64url");
   let screen;
+  let voice = null;
+  let finishSpeech = null; // a function while Opensky listens
+  let askFirst = true;
+  let request = new AbortController(); // for the steps in extras.js
+  let result = {}; // what a command of the person gave: a screenshot or a recording
   let stopRequest = null; // a function while a request runs
   let question = null; // the open question
   let started = false;
@@ -73,8 +84,15 @@ function createBridge({
   }
   function fail(error) {
     stopRequest = null;
-    emit({ type: "error", message: error.message });
+    emit({ type: "error", message: error.message, code: error.problem });
   }
+  const extras = createExtras({
+    screen: () => screen,
+    display: desktop.displayName,
+    panelIsGone: desktop.panelIsGone,
+    emit,
+    ...extraOptions,
+  });
   // Each line from opensky-cli is one event.
   const output = {
     write(line) {
@@ -83,6 +101,7 @@ function createBridge({
       // The panel has its own text for a code. This one names environment variables.
       if (event.type === "error" && /^No provider configured/.test(event.message))
         event.code = missing;
+      if (event.type === "done") Object.assign(event, result);
       if (event.text?.length > TEXT_LIMIT)
         event.text = event.text.slice(0, TEXT_LIMIT) + "…";
       emit(event);
@@ -124,7 +143,10 @@ function createBridge({
   // opensky-cli asks before each click and before it types. Its own prompt needs a
   // terminal. Here a person answers in the panel, and sees a picture of each click.
   async function approve(steps, signal) {
-    const shown = steps.map((step) => ({ text: describe(step) }));
+    if (!askFirst) return;
+    const shown = steps.map((step) => ({
+      text: describe(step) + (step.action === "record" ? ` the screen for ${step.seconds} s` : ""),
+    }));
     if (JSON.stringify(shown).length > TEXT_LIMIT)
       throw Error("The text is too long for the panel. Nothing was sent.");
     const id = randomBytes(8).toString("hex");
@@ -168,13 +190,19 @@ function createBridge({
   }
 
   const actions = {
-    start({ provider, model, apiKey, address }) {
+    start({ provider, model, apiKey, address, instructions, language, slow, ask = true }) {
       if (started) return;
       started = true;
+      askFirst = ask;
+      voice = createVoice({
+        server: speech && new (opensky("whisper").WhisperServer)(speech),
+        language,
+        open: microphone,
+      });
       // Opensky can control only Hyprland and X11, and stops at once on a different compositor.
       hyprland = Boolean(process.env.HYPRLAND_INSTANCE_SIGNATURE);
       if (!hyprland) return;
-      const argv = ["--json"];
+      const argv = slow ? ["--json", "--slow"] : ["--json"];
       // A copy, so that the programs that Opensky opens do not get the key.
       const env = { ...process.env };
       if (apiKey && KEY_NAMES[provider]) env[KEY_NAMES[provider]] = apiKey;
@@ -187,7 +215,8 @@ function createBridge({
         argv.push("--provider", provider);
         if (model) argv.push("--model", model);
       }
-      main({
+      const createCorrected = corrected(createRunner, exec);
+      cli.main({
         argv,
         env,
         stdin: requests,
@@ -200,7 +229,13 @@ function createBridge({
         // This program has no terminal, because the person answers in the panel.
         remote: async () => true,
         createScreen: () => (screen = anyPicture(createScreen, see)),
-        createRunner: corrected(createRunner, exec),
+        createRunner: extras.withCommands(createCorrected, (made) => (result = made)),
+        providers: extras.withClients(providers ?? cli.providers, {
+          instructions: String(instructions ?? "").slice(0, 3000),
+          validate,
+          approve,
+          request: () => request.signal,
+        }),
         ...deps,
       })
         .catch(fail)
@@ -208,7 +243,7 @@ function createBridge({
     },
     // The reply comes while the panel is still open, because a different window can become
     // the last used one when the panel closes.
-    async ask({ text }) {
+    async ask({ text, heard = false }) {
       if (!hyprland)
         return emit({ type: "error", code: "hyprland", message: "Hyprland does not run." });
       if (stopRequest)
@@ -216,17 +251,42 @@ function createBridge({
       const controller = new AbortController();
       const { signal } = controller;
       stopRequest = () => controller.abort();
-      const request = String(text).replace(/\s*[\r\n]+\s*/g, " ");
+      const line = String(text).replace(/\s*[\r\n]+\s*/g, " ");
+      result = {};
       await desktop.selectDisplay();
       const window = await desktop.lastWindow();
       desktop
-        .prepare(window, builtIn(request), signal)
+        .prepare(window, builtIn(line), signal)
         .then(() => {
           if (signal.aborted) throw Error("Cancelled");
-          stopRequest = () => signals.emit("SIGINT");
-          requests.write(request + "\n");
+          request = new AbortController();
+          stopRequest = () => {
+            request.abort();
+            signals.emit("SIGINT");
+          };
+          requests.write(line + "\n");
         })
         .catch(fail);
+      // Now the panel can close.
+      if (heard) emit({ type: "heard", text: line });
+    },
+    // The reply comes immediately. The request starts when the person stops to speak.
+    listen() {
+      if (!hyprland) return actions.ask({});
+      if (stopRequest) return finishSpeech?.();
+      const controller = new AbortController();
+      stopRequest = () => controller.abort();
+      const finished = new Promise((resolve) => (finishSpeech = resolve));
+      emit({ type: "mode", mode: "listening" });
+      voice
+        .listen({ signal: controller.signal, finished })
+        .then((text) => {
+          controller.signal.throwIfAborted();
+          stopRequest = null;
+          return actions.ask({ text, heard: true });
+        })
+        .catch(fail)
+        .finally(() => (finishSpeech = null));
     },
     answer({ id, allow }) {
       if (question?.id === id)
@@ -270,6 +330,7 @@ function createBridge({
   // The short wait is for the reply to the last message.
   function end(code) {
     clearTimeout(idle);
+    voice?.close();
     setTimeout(() => {
       server.close();
       server.closeAllConnections();
@@ -303,7 +364,7 @@ if (require.main === module) {
   // The same preparation as in bin/opensky-cli.js of Opensky.
   require("node:net").setDefaultAutoSelectFamilyAttemptTimeout(1000);
   require(path.join(app, "certificates")).trustSystem();
-  createBridge({ app });
+  createBridge({ app, speech: path.join(folder, "whisper") });
   // Without Noctalia, nobody can answer or stop a request. An empty line has no effect in
   // Noctalia, but it fails as soon as Noctalia is gone.
   process.stdout.on("error", () => process.exit());
