@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { PassThrough } = require("node:stream");
-const { corrected } = require("./corrections.js");
+const { anyPicture, corrected } = require("./corrections.js");
 const { createDesktop } = require("./hyprland.js");
 const { pictureOf } = require("./picture.js");
 
@@ -199,7 +199,7 @@ function createBridge({
         // opensky-cli refuses to type if the text can go into the terminal that asked.
         // This program has no terminal, because the person answers in the panel.
         remote: async () => true,
-        createScreen: () => (screen = createScreen({ exec: see })),
+        createScreen: () => (screen = anyPicture(createScreen, see)),
         createRunner: corrected(createRunner, exec),
         ...deps,
       })

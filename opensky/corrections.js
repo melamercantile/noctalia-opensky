@@ -1,4 +1,4 @@
-// Corrects four faults of opensky-cli (seen in 0.9.17 to 0.9.22) on Hyprland. The corrections
+// Corrects five faults of opensky-cli (seen in 0.9.17 to 0.9.22) on Hyprland. The corrections
 // also fit a version without the faults. When Opensky does the same, delete
 // this file, and the lines with `createRunner` and `corrected` in bridge.js.
 "use strict";
@@ -63,4 +63,27 @@ function corrected(createRunner, run) {
   };
 }
 
-module.exports = { corrected };
+// Opensky asks grim for a JPEG picture, but the grim of Debian and Ubuntu cannot make one. Then
+// the AI gets a PNG picture.
+function anyPicture(createScreen, run) {
+  async function exec(file, args, signal) {
+    const at = file === "grim" ? args.indexOf("jpeg") : -1;
+    if (at < 0) return run(file, args, signal);
+    try {
+      return await run(file, args, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const quality = args.indexOf("-q");
+      const png = args.with(at, "png");
+      if (quality >= 0) png.splice(quality, 2);
+      return run(file, png, signal);
+    }
+  }
+  const screen = createScreen({ exec });
+  // The first bytes of each PNG file are iVBOR in base64.
+  const frame = async (signal) =>
+    (await screen.frame(signal)).replace(/^data:image\/jpeg;base64,(?=iVBOR)/, "data:image/png;base64,");
+  return { ...screen, frame };
+}
+
+module.exports = { anyPicture, corrected };

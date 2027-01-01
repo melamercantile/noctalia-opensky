@@ -32,10 +32,13 @@ end
 
 -- The program is gone.
 local function ended()
-  local problem = if bridge.address then "error.ended" else "error.start"
+  local text = noctalia.tr(if bridge.address then "error.ended" else "error.start")
+  if not bridge.address and bridge.cause then
+    text ..= "\n" .. bridge.cause
+  end
   bridge = nil
   if common.busy() then
-    finish(noctalia.tr(problem), true)
+    finish(text, true)
   end
 end
 
@@ -135,11 +138,15 @@ local function start()
     .. find
     .. 'ELECTRON_RUN_AS_NODE=1 "$program" '
     .. quote(noctalia.pluginDir() .. "/bridge.js")
-    .. [[; echo '{"type":"closed"}']]
+    .. [[ 2>&1; echo '{"type":"closed"}']]
   noctalia.runStream(command, function(line)
     local event = noctalia.json.decode(line)
-    if bridge == this and type(event) == "table" then
+    if bridge ~= this then
+      return
+    elseif type(event) == "table" then
       receive(event)
+    elseif not this.cause and noctalia.string.trim(line) ~= "" then
+      this.cause = string.sub(line, 1, 300) -- an error of the system, if Opensky does not start
     end
   end)
 end

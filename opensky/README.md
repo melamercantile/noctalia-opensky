@@ -20,13 +20,27 @@ type a request in a panel, and a second panel asks you before the AI clicks or t
 - `hyprctl` (a part of Hyprland), `grim`, `wlrctl` and `wtype` on `PATH`. Opensky takes pictures, clicks, scrolls and
   types with them.
 
+To install them:
+
+| System | Commands |
+| --- | --- |
+| Arch Linux | `sudo pacman -S noctalia hyprland grim wtype`, and `wlrctl` and `opensky-bin` from the AUR |
+| Fedora 44 | `sudo dnf copr enable lionheartp/Hyprland`, then `sudo dnf install --allowerasing noctalia-git hyprland grim wlrctl wtype`. The `noctalia` of Fedora itself was still 5.4.1 on 2027-01-01, which is too old. |
+| openSUSE Tumbleweed | `sudo zypper install noctalia hyprland grim wlrctl wtype libgtk-3-0` |
+| Ubuntu 26.10 | Noctalia from [its own repository](https://docs.noctalia.dev/noctalia/getting-started/installation/), then `sudo apt install hyprland grim wtype wlrctl`. The Hyprland of Ubuntu 26.04 is too old. |
+
 The setting **Program** tells the plugin how to start Opensky:
 
 | Your copy of Opensky | Program |
 | --- | --- |
 | AUR package `opensky-bin` or `opensky` | `opensky` (the default) |
 | `.tar.gz` | The full path of the file `opensky` in the unpacked folder |
-| AppImage | The full path of the AppImage. It needs FUSE 2 (`fuse2` on Arch Linux). If that does not start, unpack it with `--appimage-extract`, and use the full path of `squashfs-root/opensky`. |
+| AppImage | Unpack it: `chmod +x Opensky-*.AppImage`, then `./Opensky-*.AppImage --appimage-extract`. Use the full path of `squashfs-root/opensky`. |
+
+The AppImage itself also works on some systems, with FUSE 2 (`fuse2` on Arch Linux, `fuse fuse-libs` on Fedora, `libfuse2
+fuse` on openSUSE). It does not work on Ubuntu, because the AppImage adds an option there that the plugin cannot use.
+
+If Opensky does not start, the panel shows the first error of the system, for example a library that is missing.
 
 ## Usage
 

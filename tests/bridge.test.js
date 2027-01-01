@@ -428,6 +428,38 @@ for (const name of ["noctalia-attached-panel", "noctalia-panel"])
     assert.match(desktop.captures[0], /^grim -o DP-2 /);
   });
 
+test("the AI gets a PNG picture if grim cannot make a JPEG picture", async (t) => {
+  let frame;
+  class Model {
+    constructor(_, callbacks) {
+      this.callbacks = callbacks;
+    }
+    async ask() {
+      frame = await this.callbacks.frame();
+      this.callbacks.done("Finished");
+    }
+    interrupt() {}
+    close() {}
+  }
+  const desktop = simulatedHyprland();
+  const commands = [];
+  const exec = async (file, args, ...rest) => {
+    if (file !== "grim") return desktop.exec(file, args, ...rest);
+    commands.push(args.join(" "));
+    if (args.includes("jpeg")) throw Error("grim failed.");
+    return Buffer.from("89504e470d0a1a0a", "hex");
+  };
+  const { next, ask } = await open(t, {
+    exec,
+    providers: { openrouter: { env: "OPENROUTER_API_KEY", Client: () => Model } },
+  });
+  desktop.panel = false;
+  await ask("look");
+  await next("done");
+  assert.deepEqual(commands, ["-o DP-2 -s 0.75 -t jpeg -q 78 -", "-o DP-2 -s 0.75 -t png -"]);
+  assert.match(frame, /^data:image\/png;base64,iVBOR/);
+});
+
 test("a panel that stays open ends the request", async (t) => {
   const { desktop, next, askOpen } = await open(t, { panelMs: 100 });
   await askOpen("look");
