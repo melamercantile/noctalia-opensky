@@ -14,7 +14,10 @@
   "mark": "{text}: {x}% da sinistra, {y}% dall’alto",
   "error": {
     "start": "Opensky non si è avviato. Controlla “Programma” nelle impostazioni di questo plugin.",
-    "ended": "Opensky si è fermato senza una risposta."
+    "ended": "Opensky si è fermato senza una risposta.",
+    "hyprland": "Questo plugin richiede Hyprland. Opensky non può ancora controllare un altro compositor.",
+    "provider": "Questa richiesta ha bisogno di un’IA. Scegline una nelle impostazioni di questo plugin.",
+    "key": "Questa richiesta ha bisogno di un’IA. Inserisci la tua chiave API nelle impostazioni di questo plugin."
   },
   "settings": {
     "program": {

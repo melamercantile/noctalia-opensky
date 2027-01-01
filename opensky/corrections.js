@@ -1,11 +1,16 @@
-// Corrects three faults of opensky-cli (seen in 0.9.17 to 0.9.22) on Hyprland. The corrections
+// Corrects four faults of opensky-cli (seen in 0.9.17 to 0.9.22) on Hyprland. The corrections
 // also fit a version without the faults. When Opensky does the same, delete
 // this file, and the lines with `createRunner` and `corrected` in bridge.js.
 "use strict";
 
+const { setTimeout: sleep } = require("node:timers/promises");
+
 // One step of a mouse wheel is 100 for Opensky, and 15 in Wayland.
 const STEP = 100;
 const WAYLAND_STEP = 15;
+
+// The cursor of a text field blinks, and is back in the picture within this time.
+const BLINK_MS = 1200;
 
 // `run` starts a program.
 function corrected(createRunner, run) {
@@ -36,13 +41,21 @@ function corrected(createRunner, run) {
     // there. The window of Opensky does the same.
     function act(steps, { verify, ...rest } = {}) {
       const compared = new Set();
-      const check = (step, method) => {
+      const check = async (step, method) => {
         if (compared.has(step)) method = "move"; // compares only the display
         else if (method === "move") {
           compared.add(step);
           method = step.action.includes("click") ? "click" : step.action;
         }
-        return verify(step, method);
+        // Opensky compares one picture, and stops if a cursor in it blinks. Here the target must
+        // also be the same as before, but the comparison can wait for that.
+        for (const end = Date.now() + BLINK_MS; ; await sleep(50))
+          try {
+            return await verify(step, method);
+          } catch (error) {
+            const picture = method === "click" || method === "scroll";
+            if (!picture || rest.signal?.aborted || Date.now() > end) throw error;
+          }
       };
       return runner.act(steps, { ...rest, verify: verify && check });
     }

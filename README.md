@@ -24,7 +24,7 @@ The plugin contains no code of Opensky and changes nothing in it. It uses the do
 | `service.luau` | Starts `bridge.js` and turns its events into the state of the panels |
 | `bridge.js` | Runs `opensky-cli`, and lets a person answer its questions in a panel instead of a terminal |
 | `hyprland.js` | Gives Opensky one display, and gives the keyboard back to the window below the panel |
-| `corrections.js` | Corrects three faults of `opensky-cli` on Hyprland, until Opensky does it itself |
+| `corrections.js` | Corrects four faults of `opensky-cli` on Hyprland, until Opensky does it itself |
 | `picture.js` | Draws the picture for each click in a question |
 
 ## Test

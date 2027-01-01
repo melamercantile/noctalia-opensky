@@ -29,6 +29,9 @@ const KEY_NAMES = {
   vercel: "AI_GATEWAY_API_KEY",
   custom: "OPENSKY_CUSTOM_API_KEY",
 };
+const NEEDS_KEY = ["openrouter", "vercel"];
+// If the person chose no AI, opensky-cli takes the first one of these that is set.
+const DETECTED = ["OPENROUTER_API_KEY", "AI_GATEWAY_API_KEY", "OPENSKY_CUSTOM_BASE_URL"];
 
 function createBridge({
   app,
@@ -59,6 +62,8 @@ function createBridge({
   let stopRequest = null; // a function while a request runs
   let question = null; // the open question
   let started = false;
+  let missing = null; // what the AI needs: "provider" or "key"
+  let hyprland = true;
   let idle = null;
 
   function emit(event) {
@@ -75,6 +80,9 @@ function createBridge({
     write(line) {
       const event = JSON.parse(line);
       if (event.type === "done" || event.type === "error") stopRequest = null;
+      // The panel has its own text for a code. This one names environment variables.
+      if (event.type === "error" && /^No provider configured/.test(event.message))
+        event.code = missing;
       if (event.text?.length > TEXT_LIMIT)
         event.text = event.text.slice(0, TEXT_LIMIT) + "…";
       emit(event);
@@ -163,13 +171,22 @@ function createBridge({
     start({ provider, model, apiKey, address }) {
       if (started) return;
       started = true;
+      // Opensky can control only Hyprland and X11, and stops at once on a different compositor.
+      hyprland = Boolean(process.env.HYPRLAND_INSTANCE_SIGNATURE);
+      if (!hyprland) return;
       const argv = ["--json"];
-      if (provider) argv.push("--provider", provider);
-      if (model) argv.push("--model", model);
       // A copy, so that the programs that Opensky opens do not get the key.
       const env = { ...process.env };
       if (apiKey && KEY_NAMES[provider]) env[KEY_NAMES[provider]] = apiKey;
       if (provider === "custom") env.OPENSKY_CUSTOM_BASE_URL = address;
+      if (!provider) missing = "provider";
+      else if (NEEDS_KEY.includes(provider) && !env[KEY_NAMES[provider]]) missing = "key";
+      // Without an AI, the built-in commands work, and no AI gets a picture.
+      if (missing) for (const name of DETECTED) delete env[name];
+      else {
+        argv.push("--provider", provider);
+        if (model) argv.push("--model", model);
+      }
       main({
         argv,
         env,
@@ -192,6 +209,8 @@ function createBridge({
     // The reply comes while the panel is still open, because a different window can become
     // the last used one when the panel closes.
     async ask({ text }) {
+      if (!hyprland)
+        return emit({ type: "error", code: "hyprland", message: "Hyprland does not run." });
       if (stopRequest)
         return emit({ type: "error", message: "Opensky still works." });
       const controller = new AbortController();

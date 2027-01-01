@@ -140,7 +140,9 @@ function simulatedHyprland() {
     const hover =
       pointer.x >= x && pointer.y >= y && pointer.x < x + width && pointer.y < y + height;
     if (!args.includes("ppm"))
-      return Buffer.from(desktop.picture + (hover ? " below the pointer" : ""));
+      return Buffer.from(
+        (desktop.blink?.(args) ? "no cursor" : desktop.picture) + (hover ? " below the pointer" : ""),
+      );
     return Buffer.concat([
       Buffer.from(`P6\n${width} ${height}\n255\n`),
       Buffer.alloc(width * height * 3, 100),
@@ -562,6 +564,60 @@ test("without an AI, a request that needs one gives an error", async (t) => {
   await ask("save it");
   assert.match((await next("error")).message, /provider/i);
   assert.deepEqual(sent, []);
+});
+
+// The panel shows its own text for a problem with a code, because the text of Opensky names
+// environment variables.
+test("without an AI, a key in the environment is not used", async (t) => {
+  process.env.OPENROUTER_API_KEY = "key-of-the-person";
+  t.after(() => delete process.env.OPENROUTER_API_KEY);
+  const { desktop, models, next, ask } = await open(t, { settings: {} });
+  await ask("look");
+  assert.equal((await next("error")).code, "provider");
+  assert.deepEqual([models, desktop.captures], [[], []]);
+});
+
+test("without an API key, commands work, and the AI needs the key", async (t) => {
+  const { sent, next, ask } = await open(t, { settings: { provider: "openrouter", apiKey: "" } });
+  await ask("scroll down");
+  await next("done");
+  assert.equal(sent.length, 6);
+  await ask("look");
+  assert.equal((await next("error")).code, "key");
+});
+
+test("a key in the environment is used for the AI that the person chose", async (t) => {
+  process.env.OPENROUTER_API_KEY = "key-of-the-person";
+  t.after(() => delete process.env.OPENROUTER_API_KEY);
+  const { models, next, ask } = await open(t, { settings: { provider: "openrouter", apiKey: "" } });
+  await ask("look");
+  await next("done");
+  assert.deepEqual(models, ["key-of-the-person"]);
+});
+
+test("on a different compositor, each request gives one clear problem", async (t) => {
+  delete process.env.HYPRLAND_INSTANCE_SIGNATURE;
+  t.after(() => (process.env.HYPRLAND_INSTANCE_SIGNATURE = "test"));
+  const { events, state, next, send } = await open(t);
+  for (let i = 0; i < 2; i++) {
+    await send({ action: "ask", text: "scroll down" });
+    assert.equal((await next("error")).code, "hyprland");
+  }
+  assert.equal(events.filter((event) => event.type === "error").length, 2);
+  assert.equal(state.ended, null);
+});
+
+test("a cursor that blinks in the target does not stop a click", async (t) => {
+  const { desktop, sent, next, ask, answer } = await open(t);
+  await ask("save it");
+  const question = await next("question");
+  // The cursor is gone in the picture directly before the click, and then it comes back.
+  let crops = 0;
+  desktop.blink = (args) => args.includes("-l") && ++crops === 2;
+  await answer(question, true);
+  await next("done");
+  assert.ok(crops > 2);
+  assert.deepEqual(sent, ["click left"]);
 });
 
 test("a long answer is cut", async (t) => {

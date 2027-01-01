@@ -14,7 +14,10 @@
   "mark": "{text}: {x}% across, {y}% down",
   "error": {
     "start": "Opensky did not start. Look at “Program” in the settings of this plugin.",
-    "ended": "Opensky stopped without an answer."
+    "ended": "Opensky stopped without an answer.",
+    "hyprland": "This plugin needs Hyprland. Opensky cannot control a different compositor yet.",
+    "provider": "This request needs an AI. Choose one in the settings of this plugin.",
+    "key": "This request needs an AI. Enter your API key in the settings of this plugin."
   },
   "settings": {
     "program": {

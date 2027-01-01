@@ -89,7 +89,7 @@ local function receive(event)
   elseif event.type == "done" then
     finish(event.text)
   elseif event.type == "error" then
-    finish(event.message, true)
+    finish(if event.code then noctalia.tr("error." .. event.code) else event.message, true)
   elseif event.type == "closed" then
     ended()
   end
