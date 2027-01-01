@@ -285,6 +285,10 @@ if (require.main === module) {
   require("node:net").setDefaultAutoSelectFamilyAttemptTimeout(1000);
   require(path.join(app, "certificates")).trustSystem();
   createBridge({ app });
+  // Without Noctalia, nobody can answer or stop a request. An empty line has no effect in
+  // Noctalia, but it fails as soon as Noctalia is gone.
+  process.stdout.on("error", () => process.exit());
+  setInterval(() => process.stdout.write("\n"), 3000).unref();
 }
 
 module.exports = { createBridge };

@@ -593,13 +593,19 @@ test("quit gets a reply, and then the program ends", async (t) => {
   assert.equal(state.ended, 0);
 });
 
-test("the real program starts, and it ends after quit", async () => {
+// Starts bridge.js in the same way as Noctalia, and waits for its first event.
+async function startProgram(t) {
   const file = path.join(__dirname, "..", "opensky", "bridge.js");
   const program = execFile(process.execPath, [file]);
+  t.after(() => program.kill());
   const line = await new Promise((resolve) =>
     program.stdout.on("data", (text) => text.includes("ready") && resolve(text)),
   );
-  const { address, key } = JSON.parse(line);
+  return { program, ...JSON.parse(line) };
+}
+
+test("the real program starts, and it ends after quit", async (t) => {
+  const { program, address, key } = await startProgram(t);
   const { status } = await fetch(address, {
     method: "POST",
     headers: { Authorization: "Bearer " + key },
@@ -607,6 +613,12 @@ test("the real program starts, and it ends after quit", async () => {
   });
   assert.equal(status, 204);
   assert.deepEqual(await once(program, "close"), [0, null]);
+});
+
+test("the real program ends if Noctalia is gone", { timeout: 8000 }, async (t) => {
+  const { program } = await startProgram(t);
+  program.stdout.destroy();
+  assert.deepEqual(await once(program, "exit"), [0, null]);
 });
 
 test("catalog.toml has the data of plugin.toml", () => {
