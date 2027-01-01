@@ -1,6 +1,6 @@
 id = "melamercantile/opensky"
 name = "Opensky"
-version = "0.1.0"
+version = "0.1.1"
 plugin_api = 47
 author = "melamercantile"
 license = "MIT"
