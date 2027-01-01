@@ -24,10 +24,9 @@ The setting **Program** tells the plugin how to start Opensky:
 
 | Your copy of Opensky | Program |
 | --- | --- |
-| AUR package `opensky-bin` | `opensky` (the default) |
-| AUR package `opensky` | `electron` |
+| AUR package `opensky-bin` or `opensky` | `opensky` (the default) |
 | `.tar.gz` | The full path of the file `opensky` in the unpacked folder |
-| AppImage | The full path of the AppImage. If that does not start, unpack it with `--appimage-extract`, and use the full path of `squashfs-root/opensky`. |
+| AppImage | The full path of the AppImage. It needs FUSE 2 (`fuse2` on Arch Linux). If that does not start, unpack it with `--appimage-extract`, and use the full path of `squashfs-root/opensky`. |
 
 ## Usage
 

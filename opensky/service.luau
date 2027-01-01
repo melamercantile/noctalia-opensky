@@ -125,10 +125,15 @@ local function start()
   end
   local this = { settings = settings, queue = { first } }
   bridge = this
+  -- The command of the AUR package "opensky" cannot run a script, but its Electron can. Only this
+  -- package has the file here.
+  local find = if program == "opensky" then "[ ! -f /usr/lib/opensky/app.asar ] || program=electron; " else ""
   -- runStream does not tell the end of the program, so the last line does.
-  local command = "ELECTRON_RUN_AS_NODE=1 "
+  local command = "program="
     .. quote(program)
-    .. " "
+    .. "; "
+    .. find
+    .. 'ELECTRON_RUN_AS_NODE=1 "$program" '
     .. quote(noctalia.pluginDir() .. "/bridge.js")
     .. [[; echo '{"type":"closed"}']]
   noctalia.runStream(command, function(line)
