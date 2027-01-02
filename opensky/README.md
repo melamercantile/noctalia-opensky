@@ -80,7 +80,7 @@ folder for videos. The AI can do both too, and asks you before a recording.
 
 The **window** button in the panel opens Opensky itself, for what this plugin does not have: workflows, live conversation,
 marks on the screen, more AI services, “Hey Opensky” and approval by voice. It has its own settings. On Hyprland, it works
-only with one active display. The button gives Hyprland rules for this window until the next reload, and changes no file.
+only with one active display, so the panel warns you first if you have more. The button gives Hyprland rules for this window until the next reload, and changes no file.
 
 ### Commands
 

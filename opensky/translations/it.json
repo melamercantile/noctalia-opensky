@@ -17,6 +17,8 @@
   "finish": "Ho finito di parlare",
   "recording": "Registrazione dello schermo in corso.",
   "window": "Apri la finestra di Opensky, per i flussi di lavoro, la conversazione dal vivo e altri servizi di IA",
+  "one_display": "La finestra di Opensky può controllare Hyprland solo con un unico schermo attivo, e tu ne hai di più. Scrivi o detta la richiesta qui: questo pannello funziona con tutti i tuoi schermi.",
+  "open_anyway": "Apri comunque",
   "done": {
     "screenshot": "Lo screenshot è negli appunti.",
     "recording": "La registrazione è in {file}"

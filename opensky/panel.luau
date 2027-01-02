@@ -7,11 +7,12 @@ local open = false
 local sent = false -- the panel must close as soon as Opensky has the request
 local stoppable = false -- the panel opened during a request
 local draft = ""
+local warned = false -- the panel shows why the window of Opensky cannot do much here
 local field = 0 -- a new number makes a new text field with the focus
 
 local function submit(text)
   if not sent and not common.busy() and noctalia.string.trim(text) ~= "" then
-    sent = true
+    sent, warned = true, false
     common.send({ action = "ask", text = text })
   end
 end
@@ -39,6 +40,16 @@ local function button()
   }
 end
 
+local function openWindow()
+  common.send({ action = "window" })
+  panel.close() -- the window needs the keyboard
+end
+
+-- The window of Opensky refuses to control Hyprland while more than one display is on.
+local function tooManyDisplays()
+  return noctalia.getenv("HYPRLAND_INSTANCE_SIGNATURE") ~= nil and #noctalia.outputs() > 1
+end
+
 local function render()
   local mode, reply = noctalia.state.get("mode"), noctalia.state.get("reply")
   local buttons = { button() }
@@ -47,8 +58,12 @@ local function render()
       glyph = "app-window",
       tooltip = noctalia.tr("window"),
       onClick = function()
-        common.send({ action = "window" })
-        panel.close() -- the window needs the keyboard
+        if not tooManyDisplays() then
+          return openWindow()
+        end
+        warned = true
+        field += 1 -- the click took the focus from the text field
+        render()
       end,
     })
   end
@@ -72,6 +87,9 @@ local function render()
     tip(noctalia.state.get("status"))
   elseif mode == "question" then
     tip(noctalia.tr("asks"))
+  elseif warned and mode ~= "starting" then
+    tip(noctalia.tr("one_display"))
+    table.insert(nodes, ui.button({ text = noctalia.tr("open_anyway"), onClick = openWindow }))
   elseif mode ~= "starting" then
     if noctalia.getConfig("provider") == "none" then
       tip(noctalia.tr("no_ai"))
@@ -112,6 +130,7 @@ end
 function onOpen()
   local mode = noctalia.state.get("mode")
   open, sent, stoppable = true, mode == "listening", common.busy()
+  warned = false
   field += 1
   noctalia.state.set("open", "panel")
   if noctalia.state.get("mode") == "answer" then

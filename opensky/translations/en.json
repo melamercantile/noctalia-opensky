@@ -17,6 +17,8 @@
   "finish": "Done speaking",
   "recording": "Recording the screen.",
   "window": "Open the Opensky window, for workflows, live conversation and more AI services",
+  "one_display": "The Opensky window can control Hyprland only while one display is on, and you have more. Type or say your request here instead: this panel works with all your displays.",
+  "open_anyway": "Open anyway",
   "done": {
     "screenshot": "The screenshot is on the clipboard.",
     "recording": "The recording is in {file}"
